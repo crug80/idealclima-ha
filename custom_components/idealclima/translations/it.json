@@ -165,7 +165,7 @@
       "message": "Impossibile impostare la temperatura target quando la modalità HVAC è {hvac_mode}."
     },
     "device_unreachable": {
-      "message": "Impossibile raggiungere il ventilconvettore Ideal Clima via Modbus."
+      "message": "Impossibile raggiungere il ventilconvettore Ideal Clima via Modbus: {error}"
     },
     "max_target_temp_too_low": {
       "message": "La temperatura target massima deve essere superiore alla temperatura target minima."
@@ -174,7 +174,7 @@
       "message": "La temperatura target minima deve essere inferiore alla temperatura target massima."
     },
     "modbus_error": {
-      "message": "Errore Modbus durante la comunicazione con il ventilconvettore Ideal Clima."
+      "message": "Errore Modbus durante la comunicazione con il ventilconvettore Ideal Clima: {error}"
     },
     "temperature_out_of_range": {
       "message": "La temperatura target {temperature} °C è fuori dall'intervallo consentito ({min_temp}–{max_temp} °C)."
@@ -186,7 +186,7 @@
       "message": "La modalità HVAC {hvac_mode} non è supportata da questa unità."
     },
     "write_failed": {
-      "message": "Impossibile scrivere le impostazioni sul ventilconvettore Ideal Clima."
+      "message": "Impossibile scrivere le impostazioni sul ventilconvettore Ideal Clima: {error}"
     }
   },
   "selector": {

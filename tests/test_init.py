@@ -1,6 +1,7 @@
 """Tests for the Ideal Clima integration setup and unload."""
 
 from datetime import timedelta
+import logging
 from typing import Any
 from unittest.mock import patch
 
@@ -27,6 +28,7 @@ from custom_components.idealclima.coordinator import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PORT, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from . import (
     MOCK_DEVICE,
@@ -128,19 +130,45 @@ async def test_setup_retry_on_incomplete_report(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+@pytest.mark.parametrize(
+    ("error", "expected_key", "expected_detail"),
+    [
+        pytest.param(
+            ModbusError("direct error"),
+            "modbus_error",
+            "ModbusError: direct error",
+            id="modbus_error_with_message",
+        ),
+        pytest.param(
+            ModbusError(),
+            "modbus_error",
+            "ModbusError",
+            id="modbus_error_without_message",
+        ),
+        pytest.param(
+            ModbusTimeoutError("timed out"),
+            "device_unreachable",
+            "ModbusTimeoutError: timed out",
+            id="timeout",
+        ),
+    ],
+)
 async def test_coordinator_direct_modbus_error(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    error: ModbusError,
+    expected_key: str,
+    expected_detail: str,
 ) -> None:
-    """Test a direct non-connection ModbusError raised by async_update."""
+    """Test direct ModbusError raised by async_update includes error details."""
     coordinator = init_integration.runtime_data
     entity_id = "climate.radiantore_skudo_dc_inverter_21"
 
-    with patch.object(
-        coordinator.device,
-        "async_update",
-        side_effect=ModbusError("direct error"),
+    with (
+        caplog.at_level(logging.ERROR),
+        patch.object(coordinator.device, "async_update", side_effect=error),
     ):
         freezer.tick(timedelta(seconds=SCAN_INTERVAL))
         async_fire_time_changed(hass)
@@ -148,3 +176,36 @@ async def test_coordinator_direct_modbus_error(
 
     assert (state := hass.states.get(entity_id)) is not None
     assert state.state == STATE_UNAVAILABLE
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert coordinator.last_exception.translation_key == expected_key
+    assert coordinator.last_exception.translation_placeholders == {
+        "error": expected_detail
+    }
+    assert expected_detail in caplog.text
+
+
+async def test_coordinator_incomplete_report_error_details(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an incomplete update report exposes failed components and errors."""
+    coordinator = init_integration.runtime_data
+    mock_connection.for_unit(MOCK_UNIT_ID).fail_read(
+        28301, ModbusError("settings read failed")
+    )
+
+    with caplog.at_level(logging.ERROR):
+        freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    expected_detail = "settings (ModbusError: settings read failed)"
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert coordinator.last_exception.translation_key == "modbus_error"
+    assert coordinator.last_exception.translation_placeholders == {
+        "error": expected_detail
+    }
+    assert expected_detail in caplog.text

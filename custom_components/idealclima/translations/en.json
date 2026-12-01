@@ -165,7 +165,7 @@
             "message": "Cannot set target temperature while HVAC mode is {hvac_mode}."
         },
         "device_unreachable": {
-            "message": "Unable to reach the Ideal Clima fan coil over Modbus."
+            "message": "Unable to reach the Ideal Clima fan coil over Modbus: {error}"
         },
         "max_target_temp_too_low": {
             "message": "Maximum target temperature must be greater than the minimum target temperature."
@@ -174,7 +174,7 @@
             "message": "Minimum target temperature must be lower than the maximum target temperature."
         },
         "modbus_error": {
-            "message": "Modbus error while communicating with the Ideal Clima fan coil."
+            "message": "Modbus error while communicating with the Ideal Clima fan coil: {error}"
         },
         "temperature_out_of_range": {
             "message": "Target temperature {temperature} \u00b0C is outside the allowed range ({min_temp}\u2013{max_temp} \u00b0C)."
@@ -186,7 +186,7 @@
             "message": "HVAC mode {hvac_mode} is not supported by this unit."
         },
         "write_failed": {
-            "message": "Failed to write settings to the Ideal Clima fan coil."
+            "message": "Failed to write settings to the Ideal Clima fan coil: {error}"
         }
     },
     "selector": {
