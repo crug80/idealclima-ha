@@ -17,11 +17,17 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .const import (
     ATTR_MANUFACTURER,
     DOMAIN,
+    MODBUS_RETRIES,
     MODEL_NAMES,
     SCAN_INTERVAL,
     IdealclimaModel,
 )
-from .helpers import IdealclimaDevice, format_failed_report, format_modbus_error
+from .helpers import (
+    IdealclimaDevice,
+    async_poll_with_retries,
+    format_failed_report,
+    format_modbus_error,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,8 +67,11 @@ class IdealclimaDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
     @override
     async def _async_update_data(self) -> UpdateReport:
         """Poll both input readings and holding settings from the unit."""
+        retries = MODBUS_RETRIES if self.last_update_success else 0
         try:
-            report = await self.device.async_update()
+            report = await async_poll_with_retries(
+                self.device.async_update, retries=retries
+            )
         except (ModbusConnectionError, ModbusTimeoutError) as err:
             self.last_update_report = None
             raise UpdateFailed(

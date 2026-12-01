@@ -42,7 +42,7 @@ from .const import (
     TYPE_TCP,
     IdealclimaModel,
 )
-from .helpers import create_device, create_modbus_params
+from .helpers import async_poll_with_retries, create_device, create_modbus_params
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -104,7 +104,7 @@ async def _async_probe(hass: HomeAssistant, data: Mapping[str, Any]) -> None:
         hass, create_modbus_params(data), data[CONF_UNIT_ID]
     ) as unit:
         device = create_device(unit, data)
-        report = await device.async_update()
+        report = await async_poll_with_retries(device.async_update)
         if not report.complete:
             _LOGGER.debug(
                 "Incomplete probe for unit %s (updated=%s, failed=%s)",

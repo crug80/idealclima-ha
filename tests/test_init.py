@@ -14,6 +14,7 @@ from modbus_connection import (
     ModbusTimeoutError,
 )
 from modbus_connection.mock import MockModbusConnection
+from modbus_connection.model import UpdateReport
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
@@ -21,6 +22,7 @@ from custom_components.idealclima.const import (
     CONF_BAUDRATE,
     DOMAIN,
     MESSAGE_SPACING,
+    MODBUS_RETRIES,
     SCAN_INTERVAL,
 )
 from custom_components.idealclima.coordinator import (
@@ -214,3 +216,82 @@ async def test_coordinator_incomplete_report_error_details(
         "error": expected_detail
     }
     assert expected_detail in caplog.text
+
+
+async def test_coordinator_retries_transient_errors_and_incomplete_reports(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test transient timeout and incomplete report recover within retry budget."""
+    coordinator = init_integration.runtime_data
+    entity_id = "climate.radiantore_skudo_dc_inverter_21"
+    incomplete = UpdateReport(
+        updated={"readings"},
+        failed={"settings": ModbusTimeoutError("settings timeout")},
+    )
+    complete = UpdateReport(updated={"readings", "settings"})
+
+    with patch.object(
+        coordinator.device,
+        "async_update",
+        side_effect=[ModbusTimeoutError("first timeout"), incomplete, complete],
+    ) as mock_update:
+        freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_update.call_count == 3
+    assert coordinator.last_update_success is True
+    assert (state := hass.states.get(entity_id)) is not None
+    assert state.state != STATE_UNAVAILABLE
+
+
+async def test_coordinator_no_retry_on_connection_error(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test ModbusConnectionError fails immediately without retrying."""
+    coordinator = init_integration.runtime_data
+
+    with patch.object(
+        coordinator.device,
+        "async_update",
+        side_effect=ModbusConnectionError("disconnected"),
+    ) as mock_update:
+        freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_update.call_count == 1
+    assert coordinator.last_update_success is False
+
+
+async def test_coordinator_skips_retries_when_already_offline(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test retries run when transitioning offline, then skip while offline."""
+    coordinator = init_integration.runtime_data
+
+    with patch.object(
+        coordinator.device,
+        "async_update",
+        side_effect=ModbusTimeoutError("timeout"),
+    ) as mock_update:
+        freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert mock_update.call_count == MODBUS_RETRIES + 1
+        assert coordinator.last_update_success is False
+
+        mock_update.reset_mock()
+        freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert mock_update.call_count == 1
+        assert coordinator.last_update_success is False
