@@ -20,6 +20,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from custom_components.idealclima.const import (
     CONF_BAUDRATE,
     DOMAIN,
+    MESSAGE_SPACING,
     SCAN_INTERVAL,
 )
 from custom_components.idealclima.coordinator import (
@@ -40,16 +41,20 @@ from . import (
 
 
 async def test_setup_and_unload_entry(
-    hass: HomeAssistant, init_integration: MockConfigEntry
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
 ) -> None:
     """Test a config entry sets up and unloads with runtime_data populated."""
     assert init_integration.state is ConfigEntryState.LOADED
     assert isinstance(init_integration.runtime_data, IdealclimaDataUpdateCoordinator)
+    assert mock_connection.for_unit(MOCK_UNIT_ID).message_spacing == MESSAGE_SPACING
 
     await hass.config_entries.async_unload(init_integration.entry_id)
     await hass.async_block_till_done()
 
     assert not hass.config_entries.async_loaded_entries(DOMAIN)
+    assert mock_connection.for_unit(MOCK_UNIT_ID).message_spacing == 0
 
 
 @pytest.mark.parametrize(

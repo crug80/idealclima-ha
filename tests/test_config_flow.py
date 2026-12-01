@@ -24,6 +24,7 @@ from custom_components.idealclima.const import (
     CONF_UNIT_ID,
     DOMAIN,
     FACTORY_DEFAULT_UNIT_ID,
+    MESSAGE_SPACING,
     TYPE_SERIAL,
     TYPE_TCP,
     IdealclimaModel,
@@ -166,6 +167,7 @@ async def test_user_step_success(
         result = await hass.config_entries.flow.async_configure(flow_id, user_input)
 
     mock_temporary_unit.assert_called_once_with(hass, expected_params, MOCK_UNIT_ID)
+    assert mock_conn.for_unit(MOCK_UNIT_ID).message_spacing == MESSAGE_SPACING
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == expected_title
     assert result["data"] == expected_data

@@ -14,7 +14,7 @@ from modbus_connection.model import UpdateReport
 
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_MODEL, CONF_PORT, CONF_TYPE
 
-from .const import CONF_BAUDRATE, TYPE_SERIAL, IdealclimaModel
+from .const import CONF_BAUDRATE, MESSAGE_SPACING, TYPE_SERIAL, IdealclimaModel
 
 type IdealclimaDevice = IkaroHW | SkudoDCInverter
 
@@ -32,6 +32,7 @@ def create_modbus_params(
 
 def create_device(unit: ModbusUnit, data: Mapping[str, Any]) -> IdealclimaDevice:
     """Instantiate the appropriate Ideal Clima device model for a Modbus unit."""
+    unit.set_message_spacing(MESSAGE_SPACING)
     if data[CONF_MODEL] == IdealclimaModel.IKARO_HW:
         return IkaroHW(unit)
     return SkudoDCInverter(unit)
