@@ -1,5 +1,7 @@
 """The Ideal Clima integration."""
 
+from functools import partial
+
 from homeassistant.components.modbus import async_get_unit
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -27,6 +29,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IdealclimaConfigEntry) -
         entry.data[CONF_UNIT_ID],
     )
     device = create_device(unit, entry.data)
+    entry.async_on_unload(partial(unit.set_message_spacing, 0))
 
     coordinator = IdealclimaDataUpdateCoordinator(hass, entry, device)
     await coordinator.async_config_entry_first_refresh()
