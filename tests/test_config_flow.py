@@ -240,6 +240,37 @@ async def test_user_step_cannot_connect(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_step_probe_retries_transient_error(hass: HomeAssistant) -> None:
+    """Test transient timeout during config flow probe recovers on retry."""
+    mock_conn = MockModbusConnection()
+    seed_skudo(mock_conn.for_unit(MOCK_UNIT_ID))
+    flow_id = await _start_flow(hass, TYPE_TCP)
+
+    attempts = 0
+    original_read = mock_conn.for_unit(MOCK_UNIT_ID).read_holding_registers
+
+    async def flaky_read(address: int, count: int) -> list[int]:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ModbusTimeoutError("transient timeout")
+        return await original_read(address, count)
+
+    with (
+        _patch_temporary_unit(mock_conn),
+        patch.object(
+            mock_conn.for_unit(MOCK_UNIT_ID),
+            "read_holding_registers",
+            side_effect=flaky_read,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(flow_id, MOCK_TCP_INPUT)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert attempts > 1
+
+
 @pytest.mark.parametrize(
     ("error", "expected_error"),
     [

@@ -7,7 +7,8 @@ from unittest.mock import patch
 import warnings
 
 from freezegun.api import FrozenDateTimeFactory
-from modbus_connection import ModbusError, ModbusTimeoutError
+from idealclima_modbus import FanSpeed
+from modbus_connection import ModbusConnectionError, ModbusError, ModbusTimeoutError
 from modbus_connection.mock import MockModbusConnection
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -893,6 +894,63 @@ async def test_write_error_raises_home_assistant_error(
     assert err_info.value.translation_placeholders == {
         "error": "ModbusError: write failed"
     }
+
+
+async def test_write_retries_transient_timeout(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """Test a transient ModbusTimeoutError during a write recovers on retry."""
+    coordinator = init_integration.runtime_data
+    unit = mock_connection.for_unit(MOCK_UNIT_ID)
+    original_set_fan = coordinator.device.async_set_fan_speed
+    attempts = 0
+
+    async def flaky_set_fan(speed: FanSpeed) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ModbusTimeoutError("transient timeout")
+        await original_set_fan(speed)
+
+    with patch.object(
+        coordinator.device, "async_set_fan_speed", side_effect=flaky_set_fan
+    ):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_SET_FAN_MODE,
+            {ATTR_ENTITY_ID: SKUDO_ENTITY_ID, ATTR_FAN_MODE: FAN_HIGH},
+            blocking=True,
+        )
+
+    assert attempts == 2
+    assert unit.holding[28303] == 4
+
+
+async def test_write_no_retry_on_connection_error(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test ModbusConnectionError during a write fails without retrying."""
+    coordinator = init_integration.runtime_data
+
+    with (
+        patch.object(
+            coordinator.device,
+            "async_set_fan_speed",
+            side_effect=ModbusConnectionError("disconnected"),
+        ) as mock_write,
+        pytest.raises(HomeAssistantError),
+    ):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_SET_FAN_MODE,
+            {ATTR_ENTITY_ID: SKUDO_ENTITY_ID, ATTR_FAN_MODE: FAN_HIGH},
+            blocking=True,
+        )
+
+    assert mock_write.call_count == 1
 
 
 async def test_compound_write_first_error_no_unawaited_warning(

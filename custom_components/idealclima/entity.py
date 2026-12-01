@@ -10,7 +10,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import IdealclimaDataUpdateCoordinator
-from .helpers import IdealclimaDevice, format_modbus_error
+from .helpers import IdealclimaDevice, async_write_with_retries, format_modbus_error
 
 
 class IdealclimaEntity(CoordinatorEntity[IdealclimaDataUpdateCoordinator]):
@@ -40,7 +40,7 @@ class IdealclimaEntity(CoordinatorEntity[IdealclimaDataUpdateCoordinator]):
         """Run Modbus write callables sequentially while holding command_lock."""
         try:
             for call in calls:
-                await call()
+                await async_write_with_retries(call)
         except ModbusError as err:
             await self.coordinator.async_refresh()
             raise HomeAssistantError(

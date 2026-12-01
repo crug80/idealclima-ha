@@ -33,7 +33,11 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import DOMAIN
 from .coordinator import IdealclimaConfigEntry, IdealclimaDataUpdateCoordinator
 from .entity import IdealclimaEntity
-from .helpers import format_failed_report, format_modbus_error
+from .helpers import (
+    async_poll_with_retries,
+    format_failed_report,
+    format_modbus_error,
+)
 
 PARALLEL_UPDATES = 1
 
@@ -317,7 +321,7 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
     async def _async_read_skudo_readings(self, device: SkudoDCInverter) -> None:
         """Read fresh input registers before selecting the AUTO setpoint register."""
         try:
-            report = await device.async_update_readings()
+            report = await async_poll_with_retries(device.async_update_readings)
         except ModbusError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
