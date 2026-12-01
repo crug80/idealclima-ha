@@ -9,7 +9,7 @@ authors = [
   { name = "crug80", email = "claudio@cr-tech.it" },
 ]
 dependencies = [
-  "idealclima-modbus==0.2.1",
+  "idealclima-modbus==0.2.2",
 ]
 
 [dependency-groups]

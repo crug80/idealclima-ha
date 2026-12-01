@@ -1451,7 +1451,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "idealclima-modbus", specifier = "==0.2.1" }]
+requires-dist = [{ name = "idealclima-modbus", specifier = "==0.2.2" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1468,14 +1468,14 @@ dev = [
 
 [[package]]
 name = "idealclima-modbus"
-version = "0.2.1"
+version = "0.2.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "modbus-connection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d4/a8/06c30ece27752c3b16568cc0d536dc301179bfd1bddc7bb238cba6eb701c/idealclima_modbus-0.2.1.tar.gz", hash = "sha256:d1ad120ed6df009c31cba17a6bc7980746f328014513b4d9a918a88438aee136", size = 43141, upload-time = "2026-11-17T22:44:09.046Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/90/9b/96aff053117ec28c097dc5f07d450b5733403757aab0260fde018eb5cb82/idealclima_modbus-0.2.2.tar.gz", hash = "sha256:a989e4f00b54b5748adea1eb111bca43a51cf19895bf8dead694633f01a8228a", size = 43552, upload-time = "2026-12-01T18:57:44.246Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/95/c8/1396cffacbbc39f14d2972016d25f1f2981f1fdfd412d5d612ff14a2b459/idealclima_modbus-0.2.1-py3-none-any.whl", hash = "sha256:691e80986a9348c1682a795200ef0e97477f52a604d5ce0e7a8381ea1955feb9", size = 8467, upload-time = "2026-11-17T22:44:07.75Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/fa/87a4be48e14af8d664e5513b3ad561fd8755c077b9f8a39ab4bcc6ee3237/idealclima_modbus-0.2.2-py3-none-any.whl", hash = "sha256:0a682b0e62afd37e8b7e13565e93f431885b1d37a9f83a31dfbb5f9e50039b02", size = 8706, upload-time = "2026-12-01T18:57:42.995Z" },
 ]
 
 [[package]]
