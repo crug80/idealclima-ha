@@ -32,10 +32,9 @@ def create_modbus_params(
 
 def create_device(unit: ModbusUnit, data: Mapping[str, Any]) -> IdealclimaDevice:
     """Instantiate the appropriate Ideal Clima device model for a Modbus unit."""
-    unit.set_message_spacing(MESSAGE_SPACING)
     if data[CONF_MODEL] == IdealclimaModel.IKARO_HW:
-        return IkaroHW(unit)
-    return SkudoDCInverter(unit)
+        return IkaroHW(unit, message_spacing=MESSAGE_SPACING)
+    return SkudoDCInverter(unit, message_spacing=MESSAGE_SPACING)
 
 
 def format_modbus_error(err: ModbusError) -> str:
