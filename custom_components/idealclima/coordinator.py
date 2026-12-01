@@ -21,7 +21,7 @@ from .const import (
     SCAN_INTERVAL,
     IdealclimaModel,
 )
-from .helpers import IdealclimaDevice
+from .helpers import IdealclimaDevice, format_failed_report, format_modbus_error
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -68,12 +68,14 @@ class IdealclimaDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="device_unreachable",
+                translation_placeholders={"error": format_modbus_error(err)},
             ) from err
         except ModbusError as err:
             self.last_update_report = None
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="modbus_error",
+                translation_placeholders={"error": format_modbus_error(err)},
             ) from err
 
         self.last_update_report = report
@@ -82,6 +84,7 @@ class IdealclimaDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="modbus_error",
+                translation_placeholders={"error": format_failed_report(report)},
             ) from first_error
 
         return report

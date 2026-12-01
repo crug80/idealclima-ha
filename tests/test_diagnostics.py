@@ -70,7 +70,7 @@ async def test_ikaro_diagnostics_after_failed_poll(
     result = await async_get_config_entry_diagnostics(hass, init_ikaro_integration)
 
     assert result["coordinator"]["last_update_success"] is False
-    assert result["coordinator"]["last_exception"] is not None
+    assert "ModbusTimeoutError: timeout" in result["coordinator"]["last_exception"]
     assert result["device"]["model"] == "IkaroHW"
     assert result["device"]["readings"]["ambient_temperature"] == 23.5
     assert result["device"]["settings"]["mode"] == "heat"
@@ -94,7 +94,10 @@ async def test_skudo_diagnostics_after_partial_poll_failure(
     result = await async_get_config_entry_diagnostics(hass, init_integration)
 
     assert result["coordinator"]["last_update_success"] is False
-    assert result["coordinator"]["last_exception"] is not None
+    assert (
+        "settings (ModbusError: settings read failed)"
+        in result["coordinator"]["last_exception"]
+    )
     assert result["device"]["last_update_report"] == {
         "complete": False,
         "updated": ["readings"],

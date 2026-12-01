@@ -338,6 +338,10 @@ async def test_skudo_contextual_switch_to_auto_aborts_when_readings_refresh_fail
         )
 
     assert isinstance(err_info.value.__cause__, ModbusError)
+    assert err_info.value.translation_key == "write_failed"
+    assert err_info.value.translation_placeholders == {
+        "error": "ModbusTimeoutError: timeout"
+    }
     assert unit.holding[28301] == 0
     assert unit.holding[28302] == 4
     assert unit.holding[28312] == 260
@@ -877,13 +881,18 @@ async def test_write_error_raises_home_assistant_error(
     unit = mock_connection.for_unit(MOCK_UNIT_ID)
     unit.fail_write(28303, ModbusError("write failed"))
 
-    with pytest.raises(HomeAssistantError):
+    with pytest.raises(HomeAssistantError) as err_info:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             SERVICE_SET_FAN_MODE,
             {ATTR_ENTITY_ID: SKUDO_ENTITY_ID, ATTR_FAN_MODE: FAN_HIGH},
             blocking=True,
         )
+
+    assert err_info.value.translation_key == "write_failed"
+    assert err_info.value.translation_placeholders == {
+        "error": "ModbusError: write failed"
+    }
 
 
 async def test_compound_write_first_error_no_unawaited_warning(
@@ -972,6 +981,10 @@ async def test_ikaro_single_call_partial_power_error_refreshes_state(
         )
 
     assert isinstance(err_info.value.__cause__, ModbusError)
+    assert err_info.value.translation_key == "write_failed"
+    assert err_info.value.translation_placeholders == {
+        "error": "ModbusError: fan write failed"
+    }
     assert unit.holding[28301] == 0
     assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
     assert state.state == HVACMode.OFF

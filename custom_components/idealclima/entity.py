@@ -10,7 +10,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import IdealclimaDataUpdateCoordinator
-from .helpers import IdealclimaDevice
+from .helpers import IdealclimaDevice, format_modbus_error
 
 
 class IdealclimaEntity(CoordinatorEntity[IdealclimaDataUpdateCoordinator]):
@@ -46,6 +46,7 @@ class IdealclimaEntity(CoordinatorEntity[IdealclimaDataUpdateCoordinator]):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="write_failed",
+                translation_placeholders={"error": format_modbus_error(err)},
             ) from err
         await self.coordinator.async_refresh()
 

@@ -33,6 +33,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import DOMAIN
 from .coordinator import IdealclimaConfigEntry, IdealclimaDataUpdateCoordinator
 from .entity import IdealclimaEntity
+from .helpers import format_failed_report, format_modbus_error
 
 PARALLEL_UPDATES = 1
 
@@ -321,12 +322,14 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="write_failed",
+                translation_placeholders={"error": format_modbus_error(err)},
             ) from err
         if not report.complete:
             first_error = next(iter(report.failed.values()))
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="write_failed",
+                translation_placeholders={"error": format_failed_report(report)},
             ) from first_error
         self.coordinator.async_update_listeners()
 
