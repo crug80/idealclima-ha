@@ -8,7 +8,15 @@ import warnings
 
 from freezegun.api import FrozenDateTimeFactory
 from idealclima_modbus import FanSpeed
-from modbus_connection import ModbusConnectionError, ModbusError, ModbusTimeoutError
+from modbus_connection import (
+    IllegalDataAddressError,
+    IllegalDataValueError,
+    IllegalFunctionError,
+    ModbusConnectionError,
+    ModbusError,
+    ModbusTimeoutError,
+    ServerDeviceBusyError,
+)
 from modbus_connection.mock import MockModbusConnection
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -928,18 +936,28 @@ async def test_write_retries_transient_timeout(
     assert unit.holding[28303] == 4
 
 
-async def test_write_no_retry_on_connection_error(
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(ModbusConnectionError("disconnected"), id="connection"),
+        pytest.param(IllegalFunctionError(), id="illegal_function"),
+        pytest.param(IllegalDataAddressError(), id="illegal_address"),
+        pytest.param(IllegalDataValueError(), id="illegal_value"),
+    ],
+)
+async def test_write_no_retry_on_non_transient_error(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,
+    error: ModbusError,
 ) -> None:
-    """Test ModbusConnectionError during a write fails without retrying."""
+    """Test connection and explicit Modbus rejections fail without retrying."""
     coordinator = init_integration.runtime_data
 
     with (
         patch.object(
             coordinator.device,
             "async_set_fan_speed",
-            side_effect=ModbusConnectionError("disconnected"),
+            side_effect=error,
         ) as mock_write,
         pytest.raises(HomeAssistantError),
     ):
@@ -951,6 +969,140 @@ async def test_write_no_retry_on_connection_error(
         )
 
     assert mock_write.call_count == 1
+
+
+async def test_write_retries_transient_busy_error(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """Test transient ServerDeviceBusyError retries and succeeds."""
+    coordinator = init_integration.runtime_data
+    unit = mock_connection.for_unit(MOCK_UNIT_ID)
+    original_set_fan = coordinator.device.async_set_fan_speed
+    attempts = 0
+
+    async def busy_once(speed: FanSpeed) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ServerDeviceBusyError()
+        await original_set_fan(speed)
+
+    with patch.object(coordinator.device, "async_set_fan_speed", side_effect=busy_once):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_SET_FAN_MODE,
+            {ATTR_ENTITY_ID: SKUDO_ENTITY_ID, ATTR_FAN_MODE: FAN_HIGH},
+            blocking=True,
+        )
+
+    assert attempts == 2
+    assert unit.holding[28303] == 4
+
+
+async def test_ikaro_compound_turn_off_does_not_repeat_power_on_fan_timeout(
+    hass: HomeAssistant,
+    init_ikaro_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """Test IKARO compound turn_off does not retry 28301 on 28303 timeout."""
+    unit = mock_connection.for_unit(MOCK_UNIT_ID)
+    original_write = unit.write_registers
+    written: list[tuple[int, list[int]]] = []
+
+    async def timeout_on_fan(address: int, values: list[int]) -> None:
+        written.append((address, list(values)))
+        if address == 28303:
+            raise ModbusTimeoutError("fan timeout")
+        await original_write(address, values)
+
+    with (
+        patch.object(unit, "write_registers", side_effect=timeout_on_fan),
+        pytest.raises(HomeAssistantError),
+    ):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_TURN_OFF,
+            {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+            blocking=True,
+        )
+
+    assert written == [(28301, [0]), (28303, [0])]
+    assert unit.holding[28301] == 0
+
+
+async def test_ikaro_compound_turn_on_does_not_repeat_power_on_fan_timeout(
+    hass: HomeAssistant,
+    init_ikaro_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """Test IKARO compound turn_on does not retry 28301 on 28303 timeout."""
+    unit = mock_connection.for_unit(MOCK_UNIT_ID)
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+        blocking=True,
+    )
+
+    original_write = unit.write_registers
+    written: list[tuple[int, list[int]]] = []
+
+    async def timeout_on_fan(address: int, values: list[int]) -> None:
+        written.append((address, list(values)))
+        if address == 28303:
+            raise ModbusTimeoutError("fan timeout")
+        await original_write(address, values)
+
+    with (
+        patch.object(unit, "write_registers", side_effect=timeout_on_fan),
+        pytest.raises(HomeAssistantError),
+    ):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+            blocking=True,
+        )
+
+    assert written == [(28301, [1]), (28303, [3])]
+    assert unit.holding[28301] == 1
+
+
+async def test_ikaro_single_register_turn_on_retries_on_timeout(
+    hass: HomeAssistant,
+    init_ikaro_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """Test IKARO turn_on with active fan speed (1 write) still retries on timeout."""
+    unit = mock_connection.for_unit(MOCK_UNIT_ID)
+    unit.holding[28301] = 0
+    unit.holding[28303] = 2
+    coordinator = init_ikaro_integration.runtime_data
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    original_write = unit.write_registers
+    attempts = 0
+
+    async def timeout_once(address: int, values: list[int]) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ModbusTimeoutError("power timeout")
+        await original_write(address, values)
+
+    with patch.object(unit, "write_registers", side_effect=timeout_once):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+            blocking=True,
+        )
+
+    assert attempts == 2
+    assert unit.holding[28301] == 1
 
 
 async def test_compound_write_first_error_no_unawaited_warning(
