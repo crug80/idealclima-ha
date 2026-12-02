@@ -275,7 +275,10 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set a new target HVAC mode."""
         if hvac_mode is HVACMode.OFF:
-            await self._async_execute(partial(self.device.async_set_power, False))
+            await self._async_execute(
+                partial(self.device.async_set_power, False),
+                expected_power=False,
+            )
             return
 
         calls: list[Callable[[], Awaitable[None]]] = []
@@ -288,12 +291,14 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
                 partial(self.device.async_set_mode, HA_TO_SKUDO_MODE[hvac_mode])
             )
 
+        expected_power: bool | None = None
         if not self.device.settings.power:
             if (fallback_call := self._ikaro_fallback_temp_call(hvac_mode)) is not None:
                 calls.append(fallback_call)
             calls.append(partial(self.device.async_set_power, True))
+            expected_power = True
 
-        await self._async_execute(*calls)
+        await self._async_execute(*calls, expected_power=expected_power)
 
     @override
     async def async_turn_on(self) -> None:
@@ -304,12 +309,15 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
             if (fallback_call := self._ikaro_fallback_temp_call(mode)) is not None:
                 calls.append(fallback_call)
         calls.append(partial(self.device.async_set_power, True))
-        await self._async_execute(*calls)
+        await self._async_execute(*calls, expected_power=True)
 
     @override
     async def async_turn_off(self) -> None:
         """Turn the fan coil unit off."""
-        await self._async_execute(partial(self.device.async_set_power, False))
+        await self._async_execute(
+            partial(self.device.async_set_power, False),
+            expected_power=False,
+        )
 
     @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
@@ -385,10 +393,12 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
         async with self.coordinator.command_lock:
             calls: list[Callable[[], Awaitable[None]]] = []
             mode = requested_mode if requested_mode is not None else self.hvac_mode
+            expected_power: bool | None = None
             turn_on = False
             if requested_mode is not None:
                 if requested_mode is HVACMode.OFF:
                     calls.append(partial(self.device.async_set_power, False))
+                    expected_power = False
                 else:
                     if isinstance(self.device, IkaroHW):
                         calls.append(
@@ -436,6 +446,7 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
 
             if turn_on:
                 calls.append(partial(self.device.async_set_power, True))
+                expected_power = True
 
             if calls:
-                await self._async_execute_locked(*calls)
+                await self._async_execute_locked(*calls, expected_power=expected_power)

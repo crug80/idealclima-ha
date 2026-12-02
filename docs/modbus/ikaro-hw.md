@@ -44,3 +44,4 @@ The Modbus address at register `28321` can be updated via function `0x10` (Write
 
 - Before powering on the unit (`28301 = 1`), ensure the active target temperature register (`28310` for cooling, `28311` for heating) is already set far enough from ambient temperature to keep the unit active; otherwise IKARO immediately turns back off.
 - Keep registers `28301–28303` and the active target temperature register (`28310` or `28311`) properly populated for reliable operation.
+- Register `28301` (`Unit power`) updates asynchronously a few seconds after a write while the controller completes its valve/power transition (whereas `28302` and `28303` reflect writes immediately). Reading `28301` immediately after a power write may still return the previous state until the transition finishes.
