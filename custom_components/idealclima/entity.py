@@ -1,7 +1,6 @@
 """Base entity for the Ideal Clima integration."""
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 
 from modbus_connection import ModbusError
 
@@ -9,20 +8,9 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, MODBUS_RETRIES
+from .const import DOMAIN
 from .coordinator import IdealclimaDataUpdateCoordinator
 from .helpers import IdealclimaDevice, async_write_with_retries, format_modbus_error
-
-
-@dataclass(frozen=True, slots=True)
-class WriteStep:
-    """Describe a single Modbus write operation and whether retries are allowed."""
-
-    call: Callable[[], Awaitable[None]]
-    retryable: bool = True
-
-
-type WriteOperation = Callable[[], Awaitable[None]] | WriteStep
 
 
 class IdealclimaEntity(CoordinatorEntity[IdealclimaDataUpdateCoordinator]):
@@ -48,19 +36,13 @@ class IdealclimaEntity(CoordinatorEntity[IdealclimaDataUpdateCoordinator]):
 
     async def _async_execute_locked(
         self,
-        *calls: WriteOperation,
+        *calls: Callable[[], Awaitable[None]],
         refresh: bool = True,
     ) -> None:
         """Run Modbus write callables sequentially while holding command_lock."""
         try:
-            for step in calls:
-                if isinstance(step, WriteStep):
-                    await async_write_with_retries(
-                        step.call,
-                        retries=MODBUS_RETRIES if step.retryable else 0,
-                    )
-                else:
-                    await async_write_with_retries(step)
+            for call in calls:
+                await async_write_with_retries(call)
         except ModbusError as err:
             await self.coordinator.async_refresh()
             raise HomeAssistantError(
@@ -73,7 +55,7 @@ class IdealclimaEntity(CoordinatorEntity[IdealclimaDataUpdateCoordinator]):
 
     async def _async_execute(
         self,
-        *calls: WriteOperation,
+        *calls: Callable[[], Awaitable[None]],
         refresh: bool = True,
     ) -> None:
         """Acquire the device command lock, run writes, and optionally refresh."""
