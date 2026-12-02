@@ -14,7 +14,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.idealclima.climate import FAN_SUPER_SILENCE
-from custom_components.idealclima.const import SCAN_INTERVAL
+from custom_components.idealclima.const import POWER_FOLLOWUP_DELAY, SCAN_INTERVAL
 from homeassistant.components.climate import (
     ATTR_CURRENT_TEMPERATURE,
     ATTR_FAN_MODE,
@@ -1214,3 +1214,112 @@ async def test_none_settings_handling(
     assert skudo_state.state == STATE_UNKNOWN
     assert (ikaro_state := hass.states.get(IKARO_ENTITY_ID)) is not None
     assert ikaro_state.state == STATE_UNKNOWN
+
+
+async def test_power_write_schedules_followup_only_when_power_lags(
+    hass: HomeAssistant,
+    init_ikaro_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a follow-up refresh runs when register 28301 lags after a power write."""
+    coordinator = init_ikaro_integration.runtime_data
+    unit = mock_connection.for_unit(MOCK_UNIT_ID)
+    original_read = unit.read_holding_registers
+    stale_reads_remaining = 1
+
+    async def lagging_read(address: int, count: int) -> list[int]:
+        nonlocal stale_reads_remaining
+        values = await original_read(address, count)
+        if address == 28301 and stale_reads_remaining > 0:
+            stale_reads_remaining -= 1
+            return [1, *values[1:]]
+        return values
+
+    with patch.object(unit, "read_holding_registers", side_effect=lagging_read):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_TURN_OFF,
+            {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+            blocking=True,
+        )
+
+        # Immediate post-write poll still saw 28301=1; follow-up must be scheduled.
+        assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
+        assert state.state == HVACMode.HEAT
+        assert coordinator._unsub_followup is not None
+
+        freezer.tick(timedelta(seconds=POWER_FOLLOWUP_DELAY))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
+    assert state.state == HVACMode.OFF
+    assert coordinator._unsub_followup is None
+
+
+async def test_power_write_skips_followup_when_power_commits_immediately(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test no follow-up refresh is scheduled when power already matches."""
+    coordinator = init_integration.runtime_data
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: SKUDO_ENTITY_ID},
+        blocking=True,
+    )
+
+    assert (state := hass.states.get(SKUDO_ENTITY_ID)) is not None
+    assert state.state == HVACMode.OFF
+    assert coordinator._unsub_followup is None
+
+
+async def test_power_followup_cancelled_on_subsequent_write_and_unload(
+    hass: HomeAssistant,
+    init_ikaro_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """Test pending follow-up refresh is cancelled on new write or entry unload."""
+    coordinator = init_ikaro_integration.runtime_data
+    unit = mock_connection.for_unit(MOCK_UNIT_ID)
+    original_read = unit.read_holding_registers
+
+    async def always_stale_on(address: int, count: int) -> list[int]:
+        values = await original_read(address, count)
+        if address == 28301:
+            return [1, *values[1:]]
+        return values
+
+    with patch.object(unit, "read_holding_registers", side_effect=always_stale_on):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_TURN_OFF,
+            {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+            blocking=True,
+        )
+        assert coordinator._unsub_followup is not None
+
+        # A subsequent non-power write cancels the pending follow-up.
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_SET_FAN_MODE,
+            {ATTR_ENTITY_ID: IKARO_ENTITY_ID, ATTR_FAN_MODE: FAN_HIGH},
+            blocking=True,
+        )
+        assert coordinator._unsub_followup is None
+
+        # Schedule again and verify unloading cancels it cleanly.
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_TURN_OFF,
+            {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+            blocking=True,
+        )
+        assert coordinator._unsub_followup is not None
+
+    await hass.config_entries.async_unload(init_ikaro_integration.entry_id)
+    await hass.async_block_till_done()
+    assert coordinator._unsub_followup is None

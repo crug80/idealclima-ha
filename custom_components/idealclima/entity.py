@@ -35,9 +35,12 @@ class IdealclimaEntity(CoordinatorEntity[IdealclimaDataUpdateCoordinator]):
             self._attr_unique_id = entry_id
 
     async def _async_execute_locked(
-        self, *calls: Callable[[], Awaitable[None]]
+        self,
+        *calls: Callable[[], Awaitable[None]],
+        expected_power: bool | None = None,
     ) -> None:
         """Run Modbus write callables sequentially while holding command_lock."""
+        self.coordinator.cancel_followup_refresh()
         try:
             for call in calls:
                 await async_write_with_retries(call)
@@ -49,8 +52,18 @@ class IdealclimaEntity(CoordinatorEntity[IdealclimaDataUpdateCoordinator]):
                 translation_placeholders={"error": format_modbus_error(err)},
             ) from err
         await self.coordinator.async_refresh()
+        if (
+            expected_power is not None
+            and self.coordinator.last_update_success
+            and self.device.settings.power is not expected_power
+        ):
+            self.coordinator.schedule_followup_refresh()
 
-    async def _async_execute(self, *calls: Callable[[], Awaitable[None]]) -> None:
+    async def _async_execute(
+        self,
+        *calls: Callable[[], Awaitable[None]],
+        expected_power: bool | None = None,
+    ) -> None:
         """Acquire the device command lock, run writes, and refresh coordinator."""
         async with self.coordinator.command_lock:
-            await self._async_execute_locked(*calls)
+            await self._async_execute_locked(*calls, expected_power=expected_power)
