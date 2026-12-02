@@ -223,28 +223,126 @@ async def test_coordinator_retries_transient_errors_and_incomplete_reports(
     init_integration: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test transient timeout and incomplete report recover within retry budget."""
+    """Test transient timeout retries full poll, then retries only failed settings."""
     coordinator = init_integration.runtime_data
     entity_id = "climate.radiantore_skudo_dc_inverter_21"
     incomplete = UpdateReport(
         updated={"readings"},
         failed={"settings": ModbusTimeoutError("settings timeout")},
     )
-    complete = UpdateReport(updated={"readings", "settings"})
+    settings_ok = UpdateReport(updated={"settings"})
 
-    with patch.object(
-        coordinator.device,
-        "async_update",
-        side_effect=[ModbusTimeoutError("first timeout"), incomplete, complete],
-    ) as mock_update:
+    with (
+        patch.object(
+            coordinator.device,
+            "async_update",
+            side_effect=[ModbusTimeoutError("first timeout"), incomplete],
+        ) as mock_update,
+        patch.object(
+            coordinator.device,
+            "async_update_settings",
+            return_value=settings_ok,
+        ) as mock_settings,
+        patch.object(
+            coordinator.device,
+            "async_update_readings",
+        ) as mock_readings,
+    ):
         freezer.tick(timedelta(seconds=SCAN_INTERVAL))
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert mock_update.call_count == 3
+    assert mock_update.call_count == 2
+    assert mock_settings.call_count == 1
+    assert mock_readings.call_count == 0
     assert coordinator.last_update_success is True
+    assert coordinator.last_update_report is not None
+    assert coordinator.last_update_report.complete is True
+    assert coordinator.last_update_report.updated == {"readings", "settings"}
     assert (state := hass.states.get(entity_id)) is not None
     assert state.state != STATE_UNAVAILABLE
+
+
+async def test_coordinator_targeted_retry_readings_only(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test partial failure on readings retries only async_update_readings."""
+    coordinator = init_integration.runtime_data
+    incomplete = UpdateReport(
+        updated={"settings"},
+        failed={"readings": ModbusError("illegal address")},
+    )
+    readings_ok = UpdateReport(updated={"readings"})
+
+    with (
+        patch.object(
+            coordinator.device,
+            "async_update",
+            return_value=incomplete,
+        ) as mock_update,
+        patch.object(
+            coordinator.device,
+            "async_update_readings",
+            return_value=readings_ok,
+        ) as mock_readings,
+        patch.object(
+            coordinator.device,
+            "async_update_settings",
+        ) as mock_settings,
+    ):
+        freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_update.call_count == 1
+    assert mock_readings.call_count == 1
+    assert mock_settings.call_count == 0
+    assert coordinator.last_update_success is True
+    assert coordinator.last_update_report is not None
+    assert coordinator.last_update_report.updated == {"readings", "settings"}
+
+
+async def test_coordinator_targeted_retry_exhausted_preserves_updated(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test exhausted targeted retries preserve already-updated components."""
+    coordinator = init_integration.runtime_data
+    incomplete = UpdateReport(
+        updated={"readings"},
+        failed={"settings": ModbusTimeoutError("initial settings timeout")},
+    )
+
+    with (
+        patch.object(
+            coordinator.device,
+            "async_update",
+            return_value=incomplete,
+        ) as mock_update,
+        patch.object(
+            coordinator.device,
+            "async_update_settings",
+            side_effect=ModbusTimeoutError("settings still down"),
+        ) as mock_settings,
+    ):
+        freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_update.call_count == 1
+    assert mock_settings.call_count == MODBUS_RETRIES
+    assert coordinator.last_update_success is False
+    assert coordinator.last_update_report is not None
+    assert coordinator.last_update_report.updated == {"readings"}
+    assert list(coordinator.last_update_report.failed) == ["settings"]
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert coordinator.last_exception.translation_key == "modbus_error"
+    assert coordinator.last_exception.translation_placeholders == {
+        "error": "settings (ModbusTimeoutError: settings still down)"
+    }
 
 
 async def test_coordinator_no_retry_on_connection_error(

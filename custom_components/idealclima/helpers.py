@@ -65,17 +65,24 @@ def format_failed_report(report: UpdateReport) -> str:
 async def async_poll_with_retries(
     poll: Callable[[], Awaitable[UpdateReport]],
     *,
+    component_polls: Mapping[str, Callable[[], Awaitable[UpdateReport]]] | None = None,
     retries: int = MODBUS_RETRIES,
 ) -> UpdateReport:
-    """Poll a device, retrying transient Modbus errors and incomplete reports."""
+    """Poll a device, retrying transient errors and only failed components."""
+    updated: set[str] = set()
+    target_component: str | None = None
+    current_poll = poll
     attempt = 0
+
     while True:
         try:
-            report = await poll()
+            report = await current_poll()
         except ModbusConnectionError:
             raise
         except ModbusError as err:
             if attempt >= retries:
+                if target_component is not None:
+                    return UpdateReport(updated=updated, failed={target_component: err})
                 raise
             _LOGGER.debug(
                 "Modbus poll attempt %d/%d failed (%s), retrying",
@@ -84,15 +91,37 @@ async def async_poll_with_retries(
                 format_modbus_error(err),
             )
         else:
+            updated |= report.updated
             if report.complete or attempt >= retries:
-                return report
+                return UpdateReport(updated=updated, failed=dict(report.failed))
             _LOGGER.debug(
                 "Modbus poll attempt %d/%d incomplete (%s), retrying",
                 attempt + 1,
                 retries + 1,
                 format_failed_report(report),
             )
+            if component_polls is not None and len(report.failed) == 1:
+                failed_name = next(iter(report.failed))
+                if (targeted := component_polls.get(failed_name)) is not None:
+                    target_component = failed_name
+                    current_poll = targeted
         attempt += 1
+
+
+async def async_update_device_with_retries(
+    device: IdealclimaDevice,
+    *,
+    retries: int = MODBUS_RETRIES,
+) -> UpdateReport:
+    """Poll readings and settings, retrying only failed components."""
+    return await async_poll_with_retries(
+        device.async_update,
+        component_polls={
+            "readings": device.async_update_readings,
+            "settings": device.async_update_settings,
+        },
+        retries=retries,
+    )
 
 
 async def async_write_with_retries(
