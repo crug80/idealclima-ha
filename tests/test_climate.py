@@ -947,6 +947,32 @@ async def test_write_retries_transient_timeout(
     assert unit.holding[28303] == 4
 
 
+async def test_write_raises_after_exhausting_transient_retries(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test persistent ModbusTimeoutError raises HomeAssistantError after retries."""
+    coordinator = init_integration.runtime_data
+
+    with (
+        patch.object(
+            coordinator.device,
+            "async_set_fan_speed",
+            side_effect=ModbusTimeoutError("persistent timeout"),
+        ) as mock_write,
+        pytest.raises(HomeAssistantError) as err_info,
+    ):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_SET_FAN_MODE,
+            {ATTR_ENTITY_ID: SKUDO_ENTITY_ID, ATTR_FAN_MODE: FAN_HIGH},
+            blocking=True,
+        )
+
+    assert mock_write.call_count == 4
+    assert err_info.value.translation_key == "write_failed"
+
+
 @pytest.mark.parametrize(
     "error",
     [
