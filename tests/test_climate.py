@@ -22,7 +22,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.idealclima.climate import FAN_SUPER_SILENCE
-from custom_components.idealclima.const import POWER_FOLLOWUP_DELAY, SCAN_INTERVAL
+from custom_components.idealclima.const import SCAN_INTERVAL
 from homeassistant.components.climate import (
     ATTR_CURRENT_TEMPERATURE,
     ATTR_FAN_MODE,
@@ -154,6 +154,8 @@ async def test_skudo_auto_mode_cool_running_regime(
     """Test SKUDO in AUTO mode uses auto_cool setpoint when running_mode is COOL."""
     unit = mock_connection.for_unit(MOCK_UNIT_ID)
     unit.input[46807] = 0
+    await init_integration.runtime_data.async_refresh()
+    await hass.async_block_till_done()
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -188,6 +190,8 @@ async def test_skudo_auto_unknown_running_mode(
     """Test SKUDO in AUTO with unknown 46807 reports None and rejects writes."""
     unit = mock_connection.for_unit(MOCK_UNIT_ID)
     unit.input[46807] = 0xFFFF
+    await init_integration.runtime_data.async_refresh()
+    await hass.async_block_till_done()
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -544,6 +548,9 @@ async def test_skudo_set_temperature_in_current_mode(
     )
 
     assert unit.holding[expected_reg] == int(temperature * 10)
+    state = hass.states.get(SKUDO_ENTITY_ID)
+    assert state is not None
+    assert state.attributes[ATTR_TEMPERATURE] == temperature
 
 
 async def test_set_temperature_with_hvac_mode_from_off(
@@ -795,6 +802,8 @@ async def test_ikaro_fallback_setpoint_when_uninitialized(
     unit = mock_connection.for_unit(MOCK_UNIT_ID)
     unit.input[46801] = ambient_raw
     unit.holding[target_reg] = 0
+    await init_ikaro_integration.runtime_data.async_refresh()
+    await hass.async_block_till_done()
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         SERVICE_TURN_OFF,
@@ -831,6 +840,8 @@ async def test_ikaro_turn_on_and_fan_only_fallback_handling(
     """Test turn_on applies fallback when setpoint is 0 and skips it for FAN_ONLY."""
     unit = mock_connection.for_unit(MOCK_UNIT_ID)
     unit.holding[28311] = 0
+    await init_ikaro_integration.runtime_data.async_refresh()
+    await hass.async_block_till_done()
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         SERVICE_TURN_OFF,
@@ -1368,110 +1379,124 @@ async def test_none_settings_handling(
     assert ikaro_state.state == STATE_UNKNOWN
 
 
-async def test_power_write_schedules_followup_only_when_power_lags(
+async def test_climate_optimistic_state_reconciles_on_next_poll(
     hass: HomeAssistant,
     init_ikaro_integration: MockConfigEntry,
     mock_connection: MockModbusConnection,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a follow-up refresh runs when register 28301 lags after a power write."""
-    coordinator = init_ikaro_integration.runtime_data
+    """Test climate writes update optimistically without polling and reconcile later."""
     unit = mock_connection.for_unit(MOCK_UNIT_ID)
-    original_read = unit.read_holding_registers
-    stale_reads_remaining = 1
 
-    async def lagging_read(address: int, count: int) -> list[int]:
-        nonlocal stale_reads_remaining
-        values = await original_read(address, count)
-        if address == 28301 and stale_reads_remaining > 0:
-            stale_reads_remaining -= 1
-            return [1, *values[1:]]
-        return values
+    # Advance near the end of the current poll interval to verify writes reset it.
+    freezer.tick(timedelta(seconds=SCAN_INTERVAL - 2))
 
-    with patch.object(unit, "read_holding_registers", side_effect=lagging_read):
+    with patch.object(
+        unit, "read_holding_registers", wraps=unit.read_holding_registers
+    ) as mock_read:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             SERVICE_TURN_OFF,
             {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
             blocking=True,
         )
-
-        # Immediate post-write poll still saw 28301=1; follow-up must be scheduled.
-        assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
-        assert state.state == HVACMode.HEAT
-        assert coordinator._unsub_followup is not None
-
-        freezer.tick(timedelta(seconds=POWER_FOLLOWUP_DELAY))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
+        assert mock_read.call_count == 0
 
     assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
     assert state.state == HVACMode.OFF
-    assert coordinator._unsub_followup is None
+    assert state.attributes[ATTR_FAN_MODE] == FAN_OFF
 
-
-async def test_power_write_skips_followup_when_power_commits_immediately(
-    hass: HomeAssistant,
-    init_integration: MockConfigEntry,
-) -> None:
-    """Test no follow-up refresh is scheduled when power already matches."""
-    coordinator = init_integration.runtime_data
-
-    await hass.services.async_call(
-        CLIMATE_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: SKUDO_ENTITY_ID},
-        blocking=True,
-    )
-
-    assert (state := hass.states.get(SKUDO_ENTITY_ID)) is not None
+    # Simulate hardware rejecting/ignoring the off command; poll timer was reset,
+    # so 5s later the optimistic state still holds.
+    unit.holding[28301] = 1
+    unit.holding[28303] = 3
+    freezer.tick(timedelta(seconds=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
     assert state.state == HVACMode.OFF
-    assert coordinator._unsub_followup is None
+
+    # Once the reset SCAN_INTERVAL elapses, the real poll reconciles to hardware.
+    freezer.tick(timedelta(seconds=SCAN_INTERVAL - 5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
+    assert state.state == HVACMode.HEAT
+    assert state.attributes[ATTR_FAN_MODE] == FAN_MEDIUM
 
 
-async def test_power_followup_cancelled_on_subsequent_write_and_unload(
+async def test_climate_optimistic_merges_consecutive_writes(
     hass: HomeAssistant,
     init_ikaro_integration: MockConfigEntry,
     mock_connection: MockModbusConnection,
 ) -> None:
-    """Test pending follow-up refresh is cancelled on new write or entry unload."""
-    coordinator = init_ikaro_integration.runtime_data
+    """Test consecutive commands before a poll merge optimistic state cleanly."""
     unit = mock_connection.for_unit(MOCK_UNIT_ID)
-    original_read = unit.read_holding_registers
 
-    async def always_stale_on(address: int, count: int) -> list[int]:
-        values = await original_read(address, count)
-        if address == 28301:
-            return [1, *values[1:]]
-        return values
+    # Turn off, then immediately switch to COOL and change temperature before any poll.
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+        blocking=True,
+    )
+    assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
+    assert state.state == HVACMode.OFF
+    assert state.attributes[ATTR_FAN_MODE] == FAN_OFF
 
-    with patch.object(unit, "read_holding_registers", side_effect=always_stale_on):
+    writes: list[tuple[int, list[int] | list[bool]]] = []
+    unsub = unit.on_write(lambda event: writes.append((event.address, event.values)))
+    try:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+            SERVICE_SET_HVAC_MODE,
+            {ATTR_ENTITY_ID: IKARO_ENTITY_ID, ATTR_HVAC_MODE: HVACMode.COOL},
             blocking=True,
         )
-        assert coordinator._unsub_followup is not None
-
-        # A subsequent non-power write cancels the pending follow-up.
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_FAN_MODE,
-            {ATTR_ENTITY_ID: IKARO_ENTITY_ID, ATTR_FAN_MODE: FAN_HIGH},
+            SERVICE_SET_TEMPERATURE,
+            {ATTR_ENTITY_ID: IKARO_ENTITY_ID, ATTR_TEMPERATURE: 24.5},
             blocking=True,
         )
-        assert coordinator._unsub_followup is None
+    finally:
+        unsub()
 
-        # Schedule again and verify unloading cancels it cleanly.
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
-            blocking=True,
-        )
-        assert coordinator._unsub_followup is not None
+    assert writes == [
+        (28302, [1]),
+        (28301, [1]),
+        (28303, [3]),
+        (28310, [245]),
+    ]
+    assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
+    assert state.state == HVACMode.COOL
+    assert state.attributes[ATTR_FAN_MODE] == FAN_MEDIUM
+    assert state.attributes[ATTR_TEMPERATURE] == 24.5
 
-    await hass.config_entries.async_unload(init_ikaro_integration.entry_id)
-    await hass.async_block_till_done()
-    assert coordinator._unsub_followup is None
+
+async def test_climate_optimistic_cleared_on_poll_failure(
+    hass: HomeAssistant,
+    init_ikaro_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test optimistic overrides clear when a subsequent poll fails."""
+    unit = mock_connection.for_unit(MOCK_UNIT_ID)
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+        blocking=True,
+    )
+    assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
+    assert state.state == HVACMode.OFF
+
+    # Device keeps 28301=1 on hardware and times out on the next poll.
+    unit.holding[28301] = 1
+    unit.fail_read(46801, ModbusTimeoutError("timeout"), register_type="input")
+    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
+    assert state.state == "unavailable"
