@@ -1,7 +1,7 @@
 """Data update coordinator for the Ideal Clima integration."""
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import timedelta
 import logging
 from typing import override
 
@@ -10,9 +10,8 @@ from modbus_connection.model import UpdateReport
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_MODEL
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
@@ -20,7 +19,6 @@ from .const import (
     DOMAIN,
     MODBUS_RETRIES,
     MODEL_NAMES,
-    POWER_FOLLOWUP_DELAY,
     SCAN_INTERVAL,
     IdealclimaModel,
 )
@@ -59,33 +57,12 @@ class IdealclimaDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
         self.device = device
         self.command_lock = asyncio.Lock()
         self.last_update_report: UpdateReport | None = None
-        self._unsub_followup: CALLBACK_TYPE | None = None
-        entry.async_on_unload(self.cancel_followup_refresh)
+        self.poll_count = 0
         model = IdealclimaModel(entry.data[CONF_MODEL])
         self.device_info = dr.DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
             manufacturer=ATTR_MANUFACTURER,
             model=MODEL_NAMES[model],
-        )
-
-    @callback
-    def cancel_followup_refresh(self) -> None:
-        """Cancel any pending post-write follow-up refresh."""
-        if self._unsub_followup is not None:
-            self._unsub_followup()
-            self._unsub_followup = None
-
-    @callback
-    def schedule_followup_refresh(self) -> None:
-        """Schedule a one-shot follow-up refresh when power lags behind writes."""
-        self.cancel_followup_refresh()
-
-        async def _async_followup(_now: datetime) -> None:
-            self._unsub_followup = None
-            await self.async_request_refresh()
-
-        self._unsub_followup = async_call_later(
-            self.hass, POWER_FOLLOWUP_DELAY, _async_followup
         )
 
     @override
@@ -120,4 +97,5 @@ class IdealclimaDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
                 translation_placeholders={"error": format_failed_report(report)},
             ) from first_error
 
+        self.poll_count += 1
         return report
