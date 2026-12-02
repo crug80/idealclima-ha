@@ -6,11 +6,16 @@ from typing import Any
 
 from idealclima_modbus import IkaroHW, SkudoDCInverter
 from modbus_connection import (
+    GatewayPathUnavailableError,
+    GatewayTargetError,
     ModbusConnectionError,
     ModbusError,
+    ModbusProtocolError,
     ModbusSerialParams,
     ModbusTcpParams,
+    ModbusTimeoutError,
     ModbusUnit,
+    ServerDeviceBusyError,
 )
 from modbus_connection.model import UpdateReport
 
@@ -27,6 +32,14 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 type IdealclimaDevice = IkaroHW | SkudoDCInverter
+
+RETRYABLE_WRITE_ERRORS: tuple[type[ModbusError], ...] = (
+    ModbusTimeoutError,
+    ModbusProtocolError,
+    ServerDeviceBusyError,
+    GatewayPathUnavailableError,
+    GatewayTargetError,
+)
 
 
 def create_modbus_params(
@@ -129,14 +142,12 @@ async def async_write_with_retries(
     *,
     retries: int = MODBUS_RETRIES,
 ) -> None:
-    """Run a Modbus write callable, retrying transient Modbus errors."""
+    """Run a Modbus write callable, retrying only transient Modbus errors."""
     attempt = 0
     while True:
         try:
             await call()
-        except ModbusConnectionError:
-            raise
-        except ModbusError as err:
+        except RETRYABLE_WRITE_ERRORS as err:
             if attempt >= retries:
                 raise
             _LOGGER.debug(
