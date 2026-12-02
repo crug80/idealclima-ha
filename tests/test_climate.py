@@ -1536,3 +1536,64 @@ async def test_climate_optimistic_cleared_on_poll_failure(
 
     assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
     assert state.state == "unavailable"
+
+
+async def test_climate_optimistic_survives_stale_inflight_poll(
+    hass: HomeAssistant,
+    init_ikaro_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a poll started before a write does not clear the new optimistic state."""
+    coordinator = init_ikaro_integration.runtime_data
+    unit = mock_connection.for_unit(MOCK_UNIT_ID)
+    poll_started = asyncio.Event()
+    release_poll = asyncio.Event()
+    original_read = unit.read_holding_registers
+    intercept_once = True
+
+    async def stale_inflight_read(address: int, count: int) -> list[int]:
+        nonlocal intercept_once
+        if address == 28301 and intercept_once:
+            intercept_once = False
+            poll_started.set()
+            await release_poll.wait()
+            # Return pre-off stale registers even though turn_off already wrote 0
+            return [1, 4, 3]
+        return await original_read(address, count)
+
+    unit.input[46801] = 215
+    with patch.object(unit, "read_holding_registers", side_effect=stale_inflight_read):
+        poll_task = asyncio.create_task(coordinator.async_refresh())
+        await poll_started.wait()
+
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_TURN_OFF,
+            {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+            blocking=True,
+        )
+        assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
+        assert state.state == HVACMode.OFF
+        assert state.attributes[ATTR_FAN_MODE] == FAN_OFF
+
+        release_poll.set()
+        await poll_task
+        await hass.async_block_till_done()
+
+    # The stale poll updated ambient temp, but kept the optimistic OFF state.
+    assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
+    assert state.state == HVACMode.OFF
+    assert state.attributes[ATTR_FAN_MODE] == FAN_OFF
+    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 21.5
+
+    # The next real poll started after the write reconciles with hardware truth.
+    unit.holding[28301] = 1
+    unit.holding[28303] = 3
+    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
+    assert state.state == HVACMode.HEAT
+    assert state.attributes[ATTR_FAN_MODE] == FAN_MEDIUM

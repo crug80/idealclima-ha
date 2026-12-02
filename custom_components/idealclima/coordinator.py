@@ -10,7 +10,7 @@ from modbus_connection.model import UpdateReport
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_MODEL
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -58,6 +58,7 @@ class IdealclimaDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
         self.command_lock = asyncio.Lock()
         self.last_update_report: UpdateReport | None = None
         self.poll_count = 0
+        self._write_count = 0
         model = IdealclimaModel(entry.data[CONF_MODEL])
         self.device_info = dr.DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
@@ -65,9 +66,16 @@ class IdealclimaDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
             model=MODEL_NAMES[model],
         )
 
+    @callback
+    def async_commit_optimistic(self) -> None:
+        """Record an acknowledged optimistic write and reset the poll timer."""
+        self._write_count += 1
+        self.async_set_updated_data(self.data)
+
     @override
     async def _async_update_data(self) -> UpdateReport:
         """Poll both input readings and holding settings from the unit."""
+        write_count_at_start = self._write_count
         retries = MODBUS_RETRIES if self.last_update_success else 0
         try:
             report = await async_update_device_with_retries(
@@ -97,5 +105,6 @@ class IdealclimaDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
                 translation_placeholders={"error": format_failed_report(report)},
             ) from first_error
 
-        self.poll_count += 1
+        if self._write_count == write_count_at_start:
+            self.poll_count += 1
         return report

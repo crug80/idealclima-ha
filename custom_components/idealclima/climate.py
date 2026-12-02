@@ -256,7 +256,7 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
             state.target_temp_auto_heat = update.target_temp_auto_heat
         self._optimistic = state
         self._optimistic_poll_count = self.coordinator.poll_count
-        self.coordinator.async_set_updated_data(self.coordinator.data)
+        self.coordinator.async_commit_optimistic()
 
     async def _async_execute_optimistic_locked(
         self,
