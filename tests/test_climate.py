@@ -1012,26 +1012,27 @@ async def test_write_retries_transient_busy_error(
     assert unit.holding[28303] == 4
 
 
-async def test_ikaro_compound_turn_off_does_not_repeat_power_on_fan_timeout(
+async def test_ikaro_turn_off_retries_on_transient_fan_timeout(
     hass: HomeAssistant,
     init_ikaro_integration: MockConfigEntry,
     mock_connection: MockModbusConnection,
 ) -> None:
-    """Test IKARO compound turn_off does not retry 28301 on 28303 timeout."""
+    """Test IKARO turn_off recovers when the second write (28303) times out once."""
     unit = mock_connection.for_unit(MOCK_UNIT_ID)
     original_write = unit.write_registers
     written: list[tuple[int, list[int]]] = []
+    fan_attempts = 0
 
-    async def timeout_on_fan(address: int, values: list[int]) -> None:
+    async def timeout_fan_once(address: int, values: list[int]) -> None:
+        nonlocal fan_attempts
         written.append((address, list(values)))
         if address == 28303:
-            raise ModbusTimeoutError("fan timeout")
+            fan_attempts += 1
+            if fan_attempts == 1:
+                raise ModbusTimeoutError("fan timeout")
         await original_write(address, values)
 
-    with (
-        patch.object(unit, "write_registers", side_effect=timeout_on_fan),
-        pytest.raises(HomeAssistantError),
-    ):
+    with patch.object(unit, "write_registers", side_effect=timeout_fan_once):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             SERVICE_TURN_OFF,
@@ -1039,16 +1040,20 @@ async def test_ikaro_compound_turn_off_does_not_repeat_power_on_fan_timeout(
             blocking=True,
         )
 
-    assert written == [(28301, [0]), (28303, [0])]
+    assert written == [(28301, [0]), (28303, [0]), (28301, [0]), (28303, [0])]
     assert unit.holding[28301] == 0
+    assert unit.holding[28303] == 0
+    assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
+    assert state.state == HVACMode.OFF
+    assert state.attributes[ATTR_FAN_MODE] == FAN_OFF
 
 
-async def test_ikaro_compound_turn_on_does_not_repeat_power_on_fan_timeout(
+async def test_ikaro_turn_on_retries_on_transient_fan_timeout(
     hass: HomeAssistant,
     init_ikaro_integration: MockConfigEntry,
     mock_connection: MockModbusConnection,
 ) -> None:
-    """Test IKARO compound turn_on does not retry 28301 on 28303 timeout."""
+    """Test IKARO turn_on recovers when the second write (28303) times out once."""
     unit = mock_connection.for_unit(MOCK_UNIT_ID)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -1059,17 +1064,18 @@ async def test_ikaro_compound_turn_on_does_not_repeat_power_on_fan_timeout(
 
     original_write = unit.write_registers
     written: list[tuple[int, list[int]]] = []
+    fan_attempts = 0
 
-    async def timeout_on_fan(address: int, values: list[int]) -> None:
+    async def timeout_fan_once(address: int, values: list[int]) -> None:
+        nonlocal fan_attempts
         written.append((address, list(values)))
         if address == 28303:
-            raise ModbusTimeoutError("fan timeout")
+            fan_attempts += 1
+            if fan_attempts == 1:
+                raise ModbusTimeoutError("fan timeout")
         await original_write(address, values)
 
-    with (
-        patch.object(unit, "write_registers", side_effect=timeout_on_fan),
-        pytest.raises(HomeAssistantError),
-    ):
+    with patch.object(unit, "write_registers", side_effect=timeout_fan_once):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             SERVICE_TURN_ON,
@@ -1077,8 +1083,12 @@ async def test_ikaro_compound_turn_on_does_not_repeat_power_on_fan_timeout(
             blocking=True,
         )
 
-    assert written == [(28301, [1]), (28303, [3])]
+    assert written == [(28301, [1]), (28303, [3]), (28301, [1]), (28303, [3])]
     assert unit.holding[28301] == 1
+    assert unit.holding[28303] == 3
+    assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
+    assert state.state == HVACMode.HEAT
+    assert state.attributes[ATTR_FAN_MODE] == FAN_MEDIUM
 
 
 async def test_ikaro_single_register_turn_on_retries_on_timeout(
