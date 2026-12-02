@@ -9,7 +9,7 @@ authors = [
   { name = "crug80", email = "claudio@cr-tech.it" },
 ]
 dependencies = [
-  "idealclima-modbus==0.2.2",
+  "idealclima-modbus==0.3.1",
 ]
 
 [dependency-groups]
@@ -19,7 +19,7 @@ dev = [
   "pytest-cov>=7.0.0",
   "ruff>=0.17.4",
   "mypy>=1.19.0",
-  "modbus-connection[tmodbus]>=4.12.7",
+  "modbus-connection[tmodbus]",
   "pymodbus==3.13.1",
   "aiousbwatcher==1.1.2",
   "aiohasupervisor==0.11.0",

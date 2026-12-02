@@ -7,6 +7,7 @@ from http import HTTPStatus
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, _patch, patch
 
+from idealclima_modbus import DEFAULT_TIMEOUT
 from modbus_connection import (
     ModbusError,
     ModbusSerialParams,
@@ -168,6 +169,7 @@ async def test_user_step_success(
 
     mock_temporary_unit.assert_called_once_with(hass, expected_params, MOCK_UNIT_ID)
     assert mock_conn.for_unit(MOCK_UNIT_ID).message_spacing == MESSAGE_SPACING
+    assert mock_conn.for_unit(MOCK_UNIT_ID).required_timeout == DEFAULT_TIMEOUT
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == expected_title
     assert result["data"] == expected_data

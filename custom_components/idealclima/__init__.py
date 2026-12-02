@@ -30,6 +30,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IdealclimaConfigEntry) -
     )
     device = create_device(unit, entry.data)
     entry.async_on_unload(partial(unit.set_message_spacing, 0))
+    entry.async_on_unload(partial(unit.require_timeout, None))
 
     coordinator = IdealclimaDataUpdateCoordinator(hass, entry, device)
     await coordinator.async_config_entry_first_refresh()

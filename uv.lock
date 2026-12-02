@@ -1451,14 +1451,14 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "idealclima-modbus", specifier = "==0.2.2" }]
+requires-dist = [{ name = "idealclima-modbus", specifier = "==0.3.1" }]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "aiohasupervisor", specifier = "==0.11.0" },
     { name = "aiousbwatcher", specifier = "==1.1.2" },
     { name = "homeassistant", specifier = ">=2026.11.0" },
-    { name = "modbus-connection", extras = ["tmodbus"], specifier = ">=4.12.7" },
+    { name = "modbus-connection", extras = ["tmodbus"] },
     { name = "mypy", specifier = ">=1.19.0" },
     { name = "pymodbus", specifier = "==3.13.1" },
     { name = "pytest-cov", specifier = ">=7.0.0" },
@@ -1468,14 +1468,14 @@ dev = [
 
 [[package]]
 name = "idealclima-modbus"
-version = "0.2.2"
+version = "0.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "modbus-connection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/90/9b/96aff053117ec28c097dc5f07d450b5733403757aab0260fde018eb5cb82/idealclima_modbus-0.2.2.tar.gz", hash = "sha256:a989e4f00b54b5748adea1eb111bca43a51cf19895bf8dead694633f01a8228a", size = 43552, upload-time = "2026-12-01T18:57:44.246Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/21/22/e412342cc0bcb7ed436b0c22d316a3cc9cbc004a3cd03d83424566a1db40/idealclima_modbus-0.3.1.tar.gz", hash = "sha256:2790637b5589a03bdd454ef094abe90c895f4c39854cf7933bd4e4e06862092e", size = 44562, upload-time = "2026-12-02T22:52:25.269Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1e/fa/87a4be48e14af8d664e5513b3ad561fd8755c077b9f8a39ab4bcc6ee3237/idealclima_modbus-0.2.2-py3-none-any.whl", hash = "sha256:0a682b0e62afd37e8b7e13565e93f431885b1d37a9f83a31dfbb5f9e50039b02", size = 8706, upload-time = "2026-12-01T18:57:42.995Z" },
+    { url = "https://files.pythonhosted.org/packages/fc/7a/81cf5921102f1b52d6b4d84d8c6f35fc1fbddd53551fe5572a9b3d5c7d36/idealclima_modbus-0.3.1-py3-none-any.whl", hash = "sha256:7f64b8d51e904abe5a5e2f92c6f175df930d1a158f653cc61865a49e5795108b", size = 9125, upload-time = "2026-12-02T22:52:24.003Z" },
 ]
 
 [[package]]
