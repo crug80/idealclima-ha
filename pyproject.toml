@@ -19,7 +19,7 @@ dev = [
   "pytest-cov>=7.0.0",
   "ruff>=0.17.4",
   "mypy>=1.19.0",
-  "modbus-connection[tmodbus]>=4.12.7",
+  "modbus-connection[tmodbus]",
   "pymodbus==3.13.1",
   "aiousbwatcher==1.1.2",
   "aiohasupervisor==0.11.0",
