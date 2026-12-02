@@ -6,6 +6,7 @@ from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
+from idealclima_modbus import DEFAULT_TIMEOUT
 from modbus_connection import (
     ModbusConnectionError,
     ModbusError,
@@ -51,12 +52,14 @@ async def test_setup_and_unload_entry(
     assert init_integration.state is ConfigEntryState.LOADED
     assert isinstance(init_integration.runtime_data, IdealclimaDataUpdateCoordinator)
     assert mock_connection.for_unit(MOCK_UNIT_ID).message_spacing == MESSAGE_SPACING
+    assert mock_connection.for_unit(MOCK_UNIT_ID).required_timeout == DEFAULT_TIMEOUT
 
     await hass.config_entries.async_unload(init_integration.entry_id)
     await hass.async_block_till_done()
 
     assert not hass.config_entries.async_loaded_entries(DOMAIN)
     assert mock_connection.for_unit(MOCK_UNIT_ID).message_spacing == 0
+    assert mock_connection.for_unit(MOCK_UNIT_ID).required_timeout is None
 
 
 @pytest.mark.parametrize(
