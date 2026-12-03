@@ -18,7 +18,9 @@ Custom integration for **Ideal Clima** hydronic fan coil units connected over **
 
 ### Option 1: Home Assistant Marketplace (`2026.11+`)
 
-1. Open **Settings** → **Marketplace** in Home Assistant (and accept the community content notice if shown).
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=crug80&repository=idealclima-ha&category=integration)
+
+1. Click the badge above to open this repository directly in Home Assistant's Marketplace, **or** open **Settings** → **Marketplace** manually (accept the community content notice if shown).
 2. Search for **Ideal Clima** in the Marketplace catalog, or add it as a custom repository if it is not yet listed in the default catalog:
    - Choose **Add from Link** (custom repository) and paste `https://github.com/crug80/idealclima-ha`.
    - Connect your GitHub account if prompted (required to add custom repositories).
@@ -52,8 +54,8 @@ To change the **Model**, **Modbus unit ID**, **Host/Port**, **Serial port/Baud r
 ## Data Updates & Bus Sharing
 
 - **Polling interval**: both live readings (`0x04` input registers) and configuration settings (`0x03` holding registers) are polled every **15 seconds**, so changes made on the onboard panel or via IR remote are reflected in Home Assistant.
-- **Immediate refresh**: after any command from Home Assistant, the coordinator triggers an immediate refresh.
-- **Shared Modbus link**: connections are leased through Home Assistant's `modbus` integration (`async_get_unit`). Multiple Ideal Clima units (or other `modbus-connection` integrations) sharing the same RS-485 bus or TCP gateway automatically serialize requests without port conflicts.
+- **Responsive control updates**: after a `climate` command is acknowledged by the unit over Modbus, Home Assistant updates the climate state immediately (post-ACK optimistic update), resets the 15-second poll timer, and reconciles with hardware truth on the next poll (avoiding UI bounce on units whose holding registers update asynchronously). Configuration entities (`switch`, `number`, `select`) trigger an immediate refresh after each write.
+- **Shared Modbus link & pacing**: connections are leased through Home Assistant's `modbus` integration (`async_get_unit`) with `200 ms` inter-frame spacing, `2 s` per-request timeout (via `idealclima-modbus`), and automatic retries on transient Modbus errors. Multiple Ideal Clima units (or other `modbus-connection` integrations) sharing the same RS-485 bus or TCP gateway automatically serialize requests without port conflicts.
 
 ## Supported Platforms & Entities
 
@@ -97,7 +99,9 @@ If you encounter communication or register issues:
 ## Development & Testing
 
 ```bash
-uv run --no-sync pytest
-uv run --no-sync ruff check .
-uv run --no-sync mypy custom_components tests
+uv sync --locked
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy custom_components tests
 ```
