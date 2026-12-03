@@ -1,0 +1,62 @@
+name: Bug report
+description: Report a bug or communication issue with the Ideal Clima integration
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue! Please check the [README](https://github.com/crug80/idealclima-ha#readme) and make sure the unit's Modbus address has been changed from the factory default `15`.
+
+  - type: dropdown
+    id: model
+    attributes:
+      label: Fan coil model
+      options:
+        - Comfosplit IKARO HW
+        - Radiantore SKUDO DC Inverter (TQCT02)
+        - Both / Multiple models
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection type
+      options:
+        - Modbus TCP (Ethernet gateway)
+        - Modbus RTU (Local serial / USB RS-485)
+        - Modbus RTU (Network serial proxy / socket://)
+    validations:
+      required: true
+
+  - type: textarea
+    id: versions
+    attributes:
+      label: Environment
+      description: Home Assistant version, integration version, and Modbus gateway/adapter details.
+      placeholder: |
+        - Home Assistant: 2026.11.x
+        - idealclima-ha: 1.0.0
+        - Gateway / Adapter: e.g. Waveshare RS485 TO ETH (B) / USB-RS485
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue, expected behavior, and steps to reproduce it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics & debug logs
+      description: |
+        Please attach the Diagnostics JSON (`Settings` -> `Devices & services` -> `Ideal Clima` -> `⋮` -> `Download diagnostics`) and any relevant debug logs (`custom_components.idealclima`, `idealclima_modbus`, `modbus_connection`).
+      render: text
+    validations:
+      required: false

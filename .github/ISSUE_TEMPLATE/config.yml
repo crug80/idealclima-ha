@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Protocol / library issues (idealclima-modbus)
+    url: https://github.com/crug80/idealclima-modbus/issues
+    about: Report Modbus register mapping or protocol issues in the underlying Python library.
