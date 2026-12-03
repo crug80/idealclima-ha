@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest an improvement or request support for another Ideal Clima model
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What would you like to add or improve?
+      description: Describe the feature or enhancement and the problem it solves.
+    validations:
+      required: true
+
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware & Modbus documentation (if applicable)
+      description: |
+        If requesting support for a new Ideal Clima model or register, please include the model name, onboard controller code, and a link or excerpt of the official Modbus register map.
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Any other details, examples, or screenshots.
+    validations:
+      required: false
