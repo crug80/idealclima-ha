@@ -44,24 +44,8 @@ All contributions must satisfy:
 ## Pull Requests
 
 - Work on a feature branch and keep one logical change per pull request (put dependency updates in their own PR).
+- Do not bump `version` in `custom_components/idealclima/manifest.json` or `pyproject.toml`; versioning and releases are handled by the maintainers.
 - CI runs `CI` (Ruff lint/format, Mypy strict, Pytest with 100% coverage) and `Validate` (`Hassfest validation` and `HACS validation`). All checks must pass before merging to `main`.
-- Label pull requests appropriately so GitHub's auto-generated release notes (`.github/release.yml`) group changes cleanly:
-  - `enhancement` for features and improvements;
-  - `bug` for fixes;
-  - `documentation` for documentation-only changes;
-  - `dependencies` for dependency bumps;
-  - `security` for security fixes.
-
-## Release Process
-
-Release tags use semantic versioning `X.Y.Z` without a `v` prefix (for example `1.0.0`).
-
-1. Open a pull request updating `version` in `custom_components/idealclima/manifest.json` and `pyproject.toml` (plus `uv.lock` if dependencies changed), and merge it once CI passes.
-2. On GitHub, draft a new **Release** targeting `main` and create tag `X.Y.Z`.
-3. Click **Generate release notes** and review/edit the summary if needed.
-4. Publish the release (a bare Git tag is not enough for Home Assistant Marketplace / HACS).
-
-Publishing a release automatically triggers `.github/workflows/release.yaml`, which packages `custom_components/idealclima/` into `idealclima.zip` and uploads it as a release asset.
 
 ## License
 
