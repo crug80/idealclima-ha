@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
+from .const import DOMAIN, MAX_LIMIT_TEMP, MIN_LIMIT_TEMP
 from .coordinator import IdealclimaConfigEntry, IdealclimaDataUpdateCoordinator
 from .entity import IdealclimaEntity
 
@@ -87,8 +87,8 @@ SKUDO_NUMBER_DESCRIPTIONS: tuple[IdealclimaNumberEntityDescription, ...] = (
         translation_key="max_target_temp",
         device_class=NumberDeviceClass.TEMPERATURE,
         entity_category=EntityCategory.CONFIG,
-        native_min_value=15.0,
-        native_max_value=35.0,
+        native_min_value=MIN_LIMIT_TEMP,
+        native_max_value=MAX_LIMIT_TEMP,
         native_step=0.5,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         mode=NumberMode.BOX,
@@ -101,8 +101,8 @@ SKUDO_NUMBER_DESCRIPTIONS: tuple[IdealclimaNumberEntityDescription, ...] = (
         translation_key="min_target_temp",
         device_class=NumberDeviceClass.TEMPERATURE,
         entity_category=EntityCategory.CONFIG,
-        native_min_value=15.0,
-        native_max_value=35.0,
+        native_min_value=MIN_LIMIT_TEMP,
+        native_max_value=MAX_LIMIT_TEMP,
         native_step=0.5,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         mode=NumberMode.BOX,

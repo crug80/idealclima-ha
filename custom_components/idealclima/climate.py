@@ -31,7 +31,13 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
+from .const import (
+    DEFAULT_MAX_TEMP,
+    DEFAULT_MIN_TEMP,
+    DOMAIN,
+    MAX_LIMIT_TEMP,
+    MIN_LIMIT_TEMP,
+)
 from .coordinator import IdealclimaConfigEntry, IdealclimaDataUpdateCoordinator
 from .entity import IdealclimaEntity
 from .helpers import (
@@ -41,11 +47,6 @@ from .helpers import (
 )
 
 PARALLEL_UPDATES = 1
-
-DEFAULT_MIN_TEMP = 18.0
-DEFAULT_MAX_TEMP = 30.0
-MIN_LIMIT_TEMP = 15.0
-MAX_LIMIT_TEMP = 35.0
 
 FAN_SUPER_SILENCE = "super_silence"
 
