@@ -173,6 +173,9 @@
     "min_target_temp_too_high": {
       "message": "La temperatura target minima deve essere inferiore alla temperatura target massima."
     },
+    "missing_target_temperature": {
+      "message": "Impossibile accendere in modalità {hvac_mode} perché non è impostata una temperatura target valida ({min_temp}–{max_temp} °C). Imposta prima una temperatura target."
+    },
     "modbus_error": {
       "message": "Errore Modbus durante la comunicazione con il ventilconvettore Ideal Clima: {error}"
     },

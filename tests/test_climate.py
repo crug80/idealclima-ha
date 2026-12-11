@@ -747,8 +747,11 @@ async def test_ikaro_set_temperature_writes_setpoint_before_power_on(
     init_ikaro_integration: MockConfigEntry,
     mock_connection: MockModbusConnection,
 ) -> None:
-    """Test turning IKARO on via set_temperature writes setpoint before power on."""
+    """Test turning IKARO on via set_temperature works even if register was 0."""
     unit = mock_connection.for_unit(MOCK_UNIT_ID)
+    unit.holding[28311] = 0
+    await init_ikaro_integration.runtime_data.async_refresh()
+    await hass.async_block_till_done()
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         SERVICE_TURN_OFF,
@@ -781,63 +784,69 @@ async def test_ikaro_set_temperature_writes_setpoint_before_power_on(
 
 
 @pytest.mark.parametrize(
-    ("hvac_mode", "ambient_raw", "target_reg", "expected_fallback_raw"),
+    ("hvac_mode", "target_reg", "target_raw"),
     [
-        pytest.param(HVACMode.HEAT, 235, 28311, 255, id="heat_valid_ambient"),
-        pytest.param(HVACMode.HEAT, 0, 28311, 210, id="heat_invalid_ambient"),
-        pytest.param(HVACMode.COOL, 235, 28310, 215, id="cool_valid_ambient"),
-        pytest.param(HVACMode.COOL, 999, 28310, 240, id="cool_invalid_ambient"),
+        pytest.param(HVACMode.HEAT, 28311, 0, id="heat_zero"),
+        pytest.param(HVACMode.HEAT, 28311, 150, id="heat_below_min"),
+        pytest.param(HVACMode.COOL, 28310, 0, id="cool_zero"),
+        pytest.param(HVACMode.COOL, 28310, 350, id="cool_above_max"),
+        pytest.param(HVACMode.HEAT, 28311, None, id="heat_none"),
     ],
 )
-async def test_ikaro_fallback_setpoint_when_uninitialized(
+async def test_ikaro_set_hvac_mode_requires_valid_target_when_off(
     hass: HomeAssistant,
     init_ikaro_integration: MockConfigEntry,
     mock_connection: MockModbusConnection,
     hvac_mode: HVACMode,
-    ambient_raw: int,
     target_reg: int,
-    expected_fallback_raw: int,
+    target_raw: int | None,
 ) -> None:
-    """Test IKARO writes a safe fallback setpoint before power on if register is 0."""
+    """Test set_hvac_mode from off rejects invalid target without writing."""
     unit = mock_connection.for_unit(MOCK_UNIT_ID)
-    unit.input[46801] = ambient_raw
-    unit.holding[target_reg] = 0
-    await init_ikaro_integration.runtime_data.async_refresh()
-    await hass.async_block_till_done()
+    coordinator = init_ikaro_integration.runtime_data
+    if target_raw is not None:
+        unit.holding[target_reg] = target_raw
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         SERVICE_TURN_OFF,
         {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
         blocking=True,
     )
+    if target_raw is None:
+        coordinator.device.settings._values.pop("target_temp_heat", None)
+        coordinator.async_update_listeners()
+        await hass.async_block_till_done()
 
     writes: list[tuple[int, list[int] | list[bool]]] = []
     unsub = unit.on_write(lambda event: writes.append((event.address, event.values)))
     try:
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: IKARO_ENTITY_ID, ATTR_HVAC_MODE: hvac_mode},
-            blocking=True,
-        )
+        with pytest.raises(ServiceValidationError) as err_info:
+            await hass.services.async_call(
+                CLIMATE_DOMAIN,
+                SERVICE_SET_HVAC_MODE,
+                {ATTR_ENTITY_ID: IKARO_ENTITY_ID, ATTR_HVAC_MODE: hvac_mode},
+                blocking=True,
+            )
     finally:
         unsub()
 
-    expected_mode = 4 if hvac_mode is HVACMode.HEAT else 1
-    assert writes == [
-        (28302, [expected_mode]),
-        (target_reg, [expected_fallback_raw]),
-        (28301, [1]),
-        (28303, [3]),
-    ]
+    assert err_info.value.translation_key == "missing_target_temperature"
+    assert err_info.value.translation_placeholders == {
+        "hvac_mode": hvac_mode.value,
+        "min_temp": "18.0",
+        "max_temp": "30.0",
+    }
+    assert writes == []
 
 
-async def test_ikaro_turn_on_and_fan_only_fallback_handling(
+async def test_ikaro_turn_on_requires_valid_target_and_allows_fan_only(
     hass: HomeAssistant,
     init_ikaro_integration: MockConfigEntry,
     mock_connection: MockModbusConnection,
 ) -> None:
-    """Test turn_on applies fallback when setpoint is 0 and skips it for FAN_ONLY."""
+    """Test turn_on rejects missing setpoint in HEAT/COOL, allows FAN_ONLY."""
     unit = mock_connection.for_unit(MOCK_UNIT_ID)
     unit.holding[28311] = 0
     await init_ikaro_integration.runtime_data.async_refresh()
@@ -852,28 +861,34 @@ async def test_ikaro_turn_on_and_fan_only_fallback_handling(
     writes: list[tuple[int, list[int] | list[bool]]] = []
     unsub = unit.on_write(lambda event: writes.append((event.address, event.values)))
     try:
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
-            blocking=True,
-        )
+        with pytest.raises(ServiceValidationError) as err_info:
+            await hass.services.async_call(
+                CLIMATE_DOMAIN,
+                SERVICE_TURN_ON,
+                {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+                blocking=True,
+            )
     finally:
         unsub()
 
-    assert writes == [
-        (28311, [255]),
-        (28301, [1]),
-        (28303, [3]),
-    ]
+    assert err_info.value.translation_key == "missing_target_temperature"
+    assert writes == []
 
-    await hass.services.async_call(
-        CLIMATE_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
-        blocking=True,
-    )
-    writes.clear()
+    # Calling async_set_temperature with hvac_mode only and no temperature also rejects.
+    entity_comp = hass.data["entity_components"][CLIMATE_DOMAIN]
+    ikaro_entity = entity_comp.get_entity(IKARO_ENTITY_ID)
+    assert ikaro_entity is not None
+    unsub = unit.on_write(lambda event: writes.append((event.address, event.values)))
+    try:
+        with pytest.raises(ServiceValidationError) as temp_err_info:
+            await ikaro_entity.async_set_temperature(hvac_mode=HVACMode.HEAT)
+    finally:
+        unsub()
+
+    assert temp_err_info.value.translation_key == "missing_target_temperature"
+    assert writes == []
+
+    # FAN_ONLY does not require a target temperature to power on.
     unsub = unit.on_write(lambda event: writes.append((event.address, event.values)))
     try:
         await hass.services.async_call(
