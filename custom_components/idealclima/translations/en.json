@@ -173,6 +173,9 @@
         "min_target_temp_too_high": {
             "message": "Minimum target temperature must be lower than the maximum target temperature."
         },
+        "missing_target_temperature": {
+            "message": "Cannot turn on in {hvac_mode} mode because no valid target temperature ({min_temp}\u2013{max_temp} \u00b0C) is set. Please set a target temperature first."
+        },
         "modbus_error": {
             "message": "Modbus error while communicating with the Ideal Clima fan coil: {error}"
         },

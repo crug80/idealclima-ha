@@ -46,11 +46,6 @@ DEFAULT_MIN_TEMP = 18.0
 DEFAULT_MAX_TEMP = 30.0
 MIN_LIMIT_TEMP = 15.0
 MAX_LIMIT_TEMP = 35.0
-DEFAULT_FALLBACK_HEAT_TEMP = 21.0
-DEFAULT_FALLBACK_COOL_TEMP = 24.0
-FALLBACK_TEMP_MARGIN = 2.0
-MIN_VALID_AMBIENT_TEMP = 5.0
-MAX_VALID_AMBIENT_TEMP = 45.0
 
 FAN_SUPER_SILENCE = "super_silence"
 
@@ -106,27 +101,6 @@ class _OptimisticClimateState:
     target_temp_heat: float | None = None
     target_temp_auto_cool: float | None = None
     target_temp_auto_heat: float | None = None
-
-
-def _ikaro_fallback_target_temp(mode: HVACMode, ambient: float | None) -> float:
-    """Compute a safe fallback target temperature when IKARO's setpoint is invalid."""
-    if (
-        ambient is not None
-        and MIN_VALID_AMBIENT_TEMP <= ambient <= MAX_VALID_AMBIENT_TEMP
-    ):
-        raw = (
-            max(ambient + FALLBACK_TEMP_MARGIN, DEFAULT_FALLBACK_HEAT_TEMP)
-            if mode is HVACMode.HEAT
-            else min(ambient - FALLBACK_TEMP_MARGIN, DEFAULT_FALLBACK_COOL_TEMP)
-        )
-    else:
-        raw = (
-            DEFAULT_FALLBACK_HEAT_TEMP
-            if mode is HVACMode.HEAT
-            else DEFAULT_FALLBACK_COOL_TEMP
-        )
-    clamped = min(max(raw, DEFAULT_MIN_TEMP), DEFAULT_MAX_TEMP)
-    return round(clamped * 2) / 2
 
 
 async def async_setup_entry(
@@ -361,33 +335,26 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
             return None
         return None
 
-    def _append_ikaro_fallback_temp(
-        self,
-        mode: HVACMode | None,
-        calls: list[Callable[[], Awaitable[None]]],
-        optimistic: _OptimisticClimateState,
-    ) -> None:
-        """Append a safe fallback setpoint write if IKARO lacks a valid target temp."""
+    def _validate_ikaro_target_temp(self, mode: HVACMode | None) -> None:
+        """Ensure IKARO has a valid target temperature before powering on."""
         if not isinstance(self.device, IkaroHW):
             return
         if mode is HVACMode.HEAT:
             current = self._effective_target_temp_heat()
-            if current is not None and DEFAULT_MIN_TEMP <= current <= DEFAULT_MAX_TEMP:
-                return
-            fallback = _ikaro_fallback_target_temp(
-                mode, self.device.readings.ambient_temperature
-            )
-            calls.append(partial(self.device.async_set_target_temp_heat, fallback))
-            optimistic.target_temp_heat = fallback
         elif mode is HVACMode.COOL:
             current = self._effective_target_temp_cool()
-            if current is not None and DEFAULT_MIN_TEMP <= current <= DEFAULT_MAX_TEMP:
-                return
-            fallback = _ikaro_fallback_target_temp(
-                mode, self.device.readings.ambient_temperature
+        else:
+            return
+        if current is None or not (DEFAULT_MIN_TEMP <= current <= DEFAULT_MAX_TEMP):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="missing_target_temperature",
+                translation_placeholders={
+                    "hvac_mode": mode.value,
+                    "min_temp": str(DEFAULT_MIN_TEMP),
+                    "max_temp": str(DEFAULT_MAX_TEMP),
+                },
             )
-            calls.append(partial(self.device.async_set_target_temp_cool, fallback))
-            optimistic.target_temp_cool = fallback
 
     def _optimistic_fan_for_power(self, enabled: bool) -> FanSpeed | None:
         """Return the fan speed side-effect of an IKARO power write, if any."""
@@ -426,7 +393,7 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
 
             optimistic = _OptimisticClimateState(mode=device_mode)
             if not self._effective_power():
-                self._append_ikaro_fallback_temp(hvac_mode, calls, optimistic)
+                self._validate_ikaro_target_temp(hvac_mode)
                 calls.append(partial(self.device.async_set_power, True))
                 optimistic.power = True
                 optimistic.fan_speed = self._optimistic_fan_for_power(True)
@@ -444,9 +411,7 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
             )
             mode = self._effective_mode()
             if isinstance(self.device, IkaroHW) and isinstance(mode, IkaroMode):
-                self._append_ikaro_fallback_temp(
-                    IKARO_MODE_TO_HA[mode], calls, optimistic
-                )
+                self._validate_ikaro_target_temp(IKARO_MODE_TO_HA[mode])
             calls.append(partial(self.device.async_set_power, True))
             await self._async_execute_optimistic_locked(*calls, optimistic=optimistic)
 
@@ -596,6 +561,8 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
                     )
 
             if turn_on:
+                if temperature is None:
+                    self._validate_ikaro_target_temp(mode)
                 calls.append(partial(self.device.async_set_power, True))
                 optimistic.power = True
                 optimistic.fan_speed = self._optimistic_fan_for_power(True)
