@@ -1,6 +1,6 @@
 [project]
 name = "idealclima-ha"
-version = "1.0.0"
+version = "1.0.1"
 description = "Home Assistant custom integration for Ideal Clima Modbus fan coil units (Comfosplit IKARO HW and Radiantore SKUDO DC Inverter)."
 readme = "README.md"
 requires-python = ">=3.14.2"
