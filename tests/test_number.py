@@ -264,6 +264,39 @@ async def test_skudo_temperature_limits_validate_under_command_lock(
     assert unit.holding[28308] == 300
 
 
+@pytest.mark.usefixtures("init_integration")
+async def test_skudo_temperature_limits_accept_10_to_35_range(
+    hass: HomeAssistant,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """Test SKUDO min/max target temp numbers accept the full 10.0-35.0 °C range."""
+    unit = mock_connection.for_unit(MOCK_UNIT_ID)
+    min_entity = "number.radiantore_skudo_dc_inverter_21_minimum_target_temperature"
+    max_entity = "number.radiantore_skudo_dc_inverter_21_maximum_target_temperature"
+
+    for entity_id in (min_entity, max_entity):
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.attributes["min"] == 10.0
+        assert state.attributes["max"] == 35.0
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        SERVICE_SET_VALUE,
+        {ATTR_ENTITY_ID: min_entity, ATTR_VALUE: 10.0},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        SERVICE_SET_VALUE,
+        {ATTR_ENTITY_ID: max_entity, ATTR_VALUE: 35.0},
+        blocking=True,
+    )
+
+    assert unit.holding[28309] == 100
+    assert unit.holding[28308] == 350
+
+
 @pytest.mark.usefixtures("init_ikaro_integration")
 async def test_ikaro_has_no_numbers(hass: HomeAssistant) -> None:
     """Test IKARO HW does not create any number entities."""

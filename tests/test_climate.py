@@ -367,8 +367,34 @@ async def test_skudo_invalid_temp_bounds_fallback_to_defaults(
     mock_connection: MockModbusConnection,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test invalid or inverted SKUDO min/max temp registers fall back to defaults."""
+    """Test SKUDO min/max temp registers accept 10-35 °C and fall back outside."""
     unit = mock_connection.for_unit(MOCK_UNIT_ID)
+    unit.holding[28309] = 100
+    unit.holding[28308] = 350
+
+    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(SKUDO_ENTITY_ID)
+    assert state is not None
+    assert state.attributes[ATTR_MIN_TEMP] == 10.0
+    assert state.attributes[ATTR_MAX_TEMP] == 35.0
+
+    # Out-of-range (< 10.0 / > 35.0) falls back to 18.0 / 30.0.
+    unit.holding[28309] = 95
+    unit.holding[28308] = 355
+
+    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(SKUDO_ENTITY_ID)
+    assert state is not None
+    assert state.attributes[ATTR_MIN_TEMP] == 18.0
+    assert state.attributes[ATTR_MAX_TEMP] == 30.0
+
+    # Inverted bounds (min >= max) fall back to 18.0 / 30.0.
     unit.holding[28309] = 280
     unit.holding[28308] = 200
 
