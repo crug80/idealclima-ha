@@ -3,7 +3,7 @@
 import asyncio
 from datetime import timedelta
 import gc
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import warnings
 
 from freezegun.api import FrozenDateTimeFactory
@@ -19,7 +19,11 @@ from modbus_connection import (
 )
 from modbus_connection.mock import MockModbusConnection
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    mock_restore_cache_with_extra_data,
+)
 
 from custom_components.idealclima.climate import FAN_SUPER_SILENCE
 from custom_components.idealclima.const import SCAN_INTERVAL
@@ -52,10 +56,10 @@ from homeassistant.components.number import (
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from . import MOCK_UNIT_ID
+from . import MOCK_UNIT_ID, seed_ikaro
 
 SKUDO_ENTITY_ID = "climate.radiantore_skudo_dc_inverter_21"
 IKARO_ENTITY_ID = "climate.comfosplit_ikaro_hw_21"
@@ -1150,7 +1154,7 @@ async def test_ikaro_turn_on_retries_on_transient_fan_timeout(
             blocking=True,
         )
 
-    assert written == [(28301, [1]), (28303, [3]), (28301, [1]), (28303, [3])]
+    assert written == [(28301, [1]), (28303, [3]), (28303, [3])]
     assert unit.holding[28301] == 1
     assert unit.holding[28303] == 3
     assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
@@ -1638,3 +1642,188 @@ async def test_climate_optimistic_survives_stale_inflight_poll(
     assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
     assert state.state == HVACMode.HEAT
     assert state.attributes[ATTR_FAN_MODE] == FAN_MEDIUM
+
+
+async def test_ikaro_last_fan_speed_persists_across_reload(
+    hass: HomeAssistant,
+    init_ikaro_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """Test IKARO restores the last active fan speed after turn_off and reload."""
+    unit = mock_connection.for_unit(MOCK_UNIT_ID)
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_FAN_MODE,
+        {ATTR_ENTITY_ID: IKARO_ENTITY_ID, ATTR_FAN_MODE: FAN_LOW},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+        blocking=True,
+    )
+    assert unit.holding[28303] == 0
+
+    await hass.config_entries.async_reload(init_ikaro_integration.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(IKARO_ENTITY_ID)
+    assert state is not None
+    assert state.state == HVACMode.OFF
+    assert state.attributes[ATTR_FAN_MODE] == FAN_OFF
+
+    writes: list[tuple[int, list[int] | list[bool]]] = []
+    unsub = unit.on_write(lambda event: writes.append((event.address, event.values)))
+    try:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+            blocking=True,
+        )
+    finally:
+        unsub()
+
+    assert writes == [(28301, [1]), (28303, [2])]
+    state = hass.states.get(IKARO_ENTITY_ID)
+    assert state is not None
+    assert state.attributes[ATTR_FAN_MODE] == FAN_LOW
+
+
+async def test_ikaro_restores_fan_speed_from_extra_data_when_off_at_startup(
+    hass: HomeAssistant,
+    mock_ikaro_config_entry: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+    mock_get_unit: MagicMock,
+) -> None:
+    """Test IKARO restores fan speed from RestoreEntity extra data on cold start."""
+    unit = mock_connection.for_unit(MOCK_UNIT_ID)
+    unit.input.clear()
+    unit.holding.clear()
+    seed_ikaro(unit)
+    unit.holding[28301] = 0
+    unit.holding[28303] = 0
+
+    mock_restore_cache_with_extra_data(
+        hass,
+        [(State(IKARO_ENTITY_ID, HVACMode.OFF), {"last_fan_speed": "HIGH"})],
+    )
+    mock_ikaro_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_ikaro_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    writes: list[tuple[int, list[int] | list[bool]]] = []
+    unsub = unit.on_write(lambda event: writes.append((event.address, event.values)))
+    try:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+            blocking=True,
+        )
+    finally:
+        unsub()
+
+    assert writes == [(28301, [1]), (28303, [4])]
+    assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
+    assert state.attributes[ATTR_FAN_MODE] == FAN_HIGH
+
+
+@pytest.mark.parametrize(
+    "stored_extra",
+    [
+        pytest.param(None, id="no_stored_data"),
+        pytest.param({"last_fan_speed": 123}, id="non_string"),
+        pytest.param({"last_fan_speed": "BOGUS"}, id="unknown_name"),
+        pytest.param({"last_fan_speed": "OFF"}, id="off_speed"),
+    ],
+)
+async def test_ikaro_requires_fan_mode_when_unknown_at_startup(
+    hass: HomeAssistant,
+    mock_ikaro_config_entry: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+    mock_get_unit: MagicMock,
+    stored_extra: dict[str, object] | None,
+) -> None:
+    """Test turning on IKARO with unknown fan speed raises without Modbus writes."""
+    unit = mock_connection.for_unit(MOCK_UNIT_ID)
+    unit.input.clear()
+    unit.holding.clear()
+    seed_ikaro(unit)
+    unit.holding[28301] = 0
+    unit.holding[28303] = 0
+
+    if stored_extra is not None:
+        mock_restore_cache_with_extra_data(
+            hass,
+            [(State(IKARO_ENTITY_ID, HVACMode.OFF), stored_extra)],
+        )
+    mock_ikaro_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_ikaro_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    writes: list[tuple[int, list[int] | list[bool]]] = []
+    unsub = unit.on_write(lambda event: writes.append((event.address, event.values)))
+    try:
+        for service, data in (
+            (SERVICE_TURN_ON, {ATTR_ENTITY_ID: IKARO_ENTITY_ID}),
+            (
+                SERVICE_SET_HVAC_MODE,
+                {ATTR_ENTITY_ID: IKARO_ENTITY_ID, ATTR_HVAC_MODE: HVACMode.HEAT},
+            ),
+            (
+                SERVICE_SET_TEMPERATURE,
+                {
+                    ATTR_ENTITY_ID: IKARO_ENTITY_ID,
+                    ATTR_HVAC_MODE: HVACMode.HEAT,
+                    ATTR_TEMPERATURE: 25.0,
+                },
+            ),
+        ):
+            with pytest.raises(ServiceValidationError) as err_info:
+                await hass.services.async_call(
+                    CLIMATE_DOMAIN,
+                    service,
+                    data,
+                    blocking=True,
+                )
+            assert err_info.value.translation_key == "missing_fan_mode"
+            assert writes == []
+    finally:
+        unsub()
+
+    # Selecting a fan mode first populates 28303 and allows turning on cleanly.
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_FAN_MODE,
+        {ATTR_ENTITY_ID: IKARO_ENTITY_ID, ATTR_FAN_MODE: FAN_LOW},
+        blocking=True,
+    )
+    writes.clear()
+    unsub = unit.on_write(lambda event: writes.append((event.address, event.values)))
+    try:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: IKARO_ENTITY_ID},
+            blocking=True,
+        )
+    finally:
+        unsub()
+
+    assert writes == [(28301, [1])]
+    assert (state := hass.states.get(IKARO_ENTITY_ID)) is not None
+    assert state.state == HVACMode.HEAT
+    assert state.attributes[ATTR_FAN_MODE] == FAN_LOW
+
+
+async def test_skudo_extra_restore_state_data_is_none(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test SKUDO does not store IKARO-specific extra restore state data."""
+    entity_comp = hass.data["entity_components"][CLIMATE_DOMAIN]
+    skudo_entity = entity_comp.get_entity(SKUDO_ENTITY_ID)
+    assert skudo_entity is not None
+    assert skudo_entity.extra_restore_state_data is None

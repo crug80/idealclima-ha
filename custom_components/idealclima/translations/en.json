@@ -170,6 +170,9 @@
         "max_target_temp_too_low": {
             "message": "Maximum target temperature must be greater than the minimum target temperature."
         },
+        "missing_fan_mode": {
+            "message": "Cannot turn on because no previous fan mode is known. Please select a fan mode first."
+        },
         "min_target_temp_too_high": {
             "message": "Minimum target temperature must be lower than the maximum target temperature."
         },

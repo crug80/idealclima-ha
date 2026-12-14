@@ -25,7 +25,7 @@ Guidelines for AI coding agents working in this Home Assistant custom integratio
 3. **Hardware & Domain Invariants**:
    - **Factory address `15`**: Modbus `unit_id = 15` only allows address reprogramming on hardware and must remain blocked in `config_flow.py` (`factory_default_unit_id`). Valid range: `1–32` excluding `15`.
    - **Temperature precision & limits**: `0.5 °C` step (`PRECISION_HALVES`); default range `18.0–30.0 °C` (SKUDO dynamically reads `28309` / `28308` with fallback to defaults).
-   - **IKARO HW specifics**: powering off sets `28303` (`fan_speed`) to `0` (`OFF`); powering back on restores the last active fan speed via `idealclima_modbus.IkaroHW`.
+   - **IKARO HW specifics**: powering off sets `28303` (`fan_speed`) to `0` (`OFF`); `climate.py` persists the last active fan speed via `RestoreEntity` and restores it explicitly (`restore_fan=False`), raising `ServiceValidationError` if unknown.
    - **SKUDO `AUTO` mode**: uses input register `46807` (`running_mode`) to select between `target_temp_auto_cool` (`28312`) and `target_temp_auto_heat` (`28313`).
    - **Coordinator writes**: `IdealclimaEntity._async_execute` must translate `ModbusError` into translated `HomeAssistantError` and call `await self.coordinator.async_refresh()`.
 4. **Translations & Metadata**:

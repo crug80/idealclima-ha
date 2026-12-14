@@ -170,6 +170,9 @@
     "max_target_temp_too_low": {
       "message": "La temperatura target massima deve essere superiore alla temperatura target minima."
     },
+    "missing_fan_mode": {
+      "message": "Impossibile accendere perché nessuna velocità ventola precedente è nota. Seleziona prima una modalità ventola."
+    },
     "min_target_temp_too_high": {
       "message": "La temperatura target minima deve essere inferiore alla temperatura target massima."
     },

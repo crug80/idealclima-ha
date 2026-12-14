@@ -1,6 +1,6 @@
 """Climate platform for the Ideal Clima integration."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, override
@@ -30,6 +30,7 @@ from homeassistant.const import ATTR_TEMPERATURE, PRECISION_HALVES, UnitOfTemper
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from .const import (
     DEFAULT_MAX_TEMP,
@@ -104,6 +105,29 @@ class _OptimisticClimateState:
     target_temp_auto_heat: float | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _IkaroExtraStoredData(ExtraStoredData):
+    """Extra stored data persisting IKARO's last active fan speed."""
+
+    last_fan_speed: FanSpeed
+
+    @override
+    def as_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable representation of the stored data."""
+        return {"last_fan_speed": self.last_fan_speed.name}
+
+    @classmethod
+    def from_dict(cls, restored: Mapping[str, Any]) -> _IkaroExtraStoredData | None:
+        """Initialize stored data from a restored dictionary."""
+        raw = restored.get("last_fan_speed")
+        if not isinstance(raw, str):
+            return None
+        speed = FanSpeed.__members__.get(raw)
+        if speed is None or speed is FanSpeed.OFF:
+            return None
+        return cls(last_fan_speed=speed)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: IdealclimaConfigEntry,
@@ -113,7 +137,7 @@ async def async_setup_entry(
     async_add_entities([IdealclimaClimateEntity(entry.runtime_data)])
 
 
-class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
+class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity, RestoreEntity):
     """Representation of an Ideal Clima fan coil unit."""
 
     _attr_name = None
@@ -133,12 +157,12 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
         super().__init__(coordinator)
         self._optimistic: _OptimisticClimateState | None = None
         self._optimistic_poll_count = coordinator.poll_count
-        self._ikaro_last_fan_speed = (
+        self._ikaro_last_fan_speed: FanSpeed | None = (
             speed
             if isinstance(self.device, IkaroHW)
             and (speed := self.device.settings.fan_speed) is not None
             and speed is not FanSpeed.OFF
-            else FanSpeed.AUTO
+            else None
         )
         self._attr_fan_modes = list(HA_TO_FAN_SPEED)
         if isinstance(self.device, IkaroHW):
@@ -158,6 +182,27 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
                 HVACMode.FAN_ONLY,
                 HVACMode.HEAT,
             ]
+
+    @property
+    @override
+    def extra_restore_state_data(self) -> ExtraStoredData | None:
+        """Return IKARO last active fan speed for state restoration."""
+        if not isinstance(self.device, IkaroHW) or self._ikaro_last_fan_speed is None:
+            return None
+        return _IkaroExtraStoredData(last_fan_speed=self._ikaro_last_fan_speed)
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Restore IKARO's last active fan speed when added to Home Assistant."""
+        await super().async_added_to_hass()
+        if (
+            isinstance(self.device, IkaroHW)
+            and self._ikaro_last_fan_speed is None
+            and (last_extra := await self.async_get_last_extra_data()) is not None
+            and (restored := _IkaroExtraStoredData.from_dict(last_extra.as_dict()))
+            is not None
+        ):
+            self._ikaro_last_fan_speed = restored.last_fan_speed
 
     @callback
     @override
@@ -221,6 +266,11 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
             state.mode = update.mode
         if update.fan_speed is not None:
             state.fan_speed = update.fan_speed
+            if (
+                isinstance(self.device, IkaroHW)
+                and update.fan_speed is not FanSpeed.OFF
+            ):
+                self._ikaro_last_fan_speed = update.fan_speed
         if update.target_temp_cool is not None:
             state.target_temp_cool = update.target_temp_cool
         if update.target_temp_heat is not None:
@@ -357,15 +407,39 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
                 },
             )
 
-    def _optimistic_fan_for_power(self, enabled: bool) -> FanSpeed | None:
-        """Return the fan speed side-effect of an IKARO power write, if any."""
+    def _power_off_optimistic(self) -> _OptimisticClimateState:
+        """Return optimistic state after turning the unit off."""
+        return _OptimisticClimateState(
+            power=False,
+            fan_speed=FanSpeed.OFF if isinstance(self.device, IkaroHW) else None,
+        )
+
+    def _append_power_on_calls(
+        self,
+        calls: list[Callable[[], Awaitable[None]]],
+        optimistic: _OptimisticClimateState,
+    ) -> None:
+        """Append power-on write calls, restoring IKARO's saved fan speed."""
         if not isinstance(self.device, IkaroHW):
-            return None
-        if not enabled:
-            return FanSpeed.OFF
-        if self._effective_fan_speed() in (None, FanSpeed.OFF):
-            return self._ikaro_last_fan_speed
-        return None
+            calls.append(partial(self.device.async_set_power, True))
+            optimistic.power = True
+            return
+        current_speed = self._effective_fan_speed()
+        if current_speed not in (None, FanSpeed.OFF):
+            calls.append(partial(self.device.async_set_power, True, restore_fan=False))
+            optimistic.power = True
+            return
+        if self._ikaro_last_fan_speed is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="missing_fan_mode",
+            )
+        calls.append(partial(self.device.async_set_power, True, restore_fan=False))
+        calls.append(
+            partial(self.device.async_set_fan_speed, self._ikaro_last_fan_speed)
+        )
+        optimistic.power = True
+        optimistic.fan_speed = self._ikaro_last_fan_speed
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
@@ -374,10 +448,7 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
             if hvac_mode is HVACMode.OFF:
                 await self._async_execute_optimistic_locked(
                     partial(self.device.async_set_power, False),
-                    optimistic=_OptimisticClimateState(
-                        power=False,
-                        fan_speed=self._optimistic_fan_for_power(False),
-                    ),
+                    optimistic=self._power_off_optimistic(),
                 )
                 return
 
@@ -395,9 +466,7 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
             optimistic = _OptimisticClimateState(mode=device_mode)
             if not self._effective_power():
                 self._validate_ikaro_target_temp(hvac_mode)
-                calls.append(partial(self.device.async_set_power, True))
-                optimistic.power = True
-                optimistic.fan_speed = self._optimistic_fan_for_power(True)
+                self._append_power_on_calls(calls, optimistic)
 
             await self._async_execute_optimistic_locked(*calls, optimistic=optimistic)
 
@@ -406,14 +475,11 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
         """Turn the fan coil unit on."""
         async with self.coordinator.command_lock:
             calls: list[Callable[[], Awaitable[None]]] = []
-            optimistic = _OptimisticClimateState(
-                power=True,
-                fan_speed=self._optimistic_fan_for_power(True),
-            )
+            optimistic = _OptimisticClimateState()
             mode = self._effective_mode()
             if isinstance(self.device, IkaroHW) and isinstance(mode, IkaroMode):
                 self._validate_ikaro_target_temp(IKARO_MODE_TO_HA[mode])
-            calls.append(partial(self.device.async_set_power, True))
+            self._append_power_on_calls(calls, optimistic)
             await self._async_execute_optimistic_locked(*calls, optimistic=optimistic)
 
     @override
@@ -422,10 +488,7 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
         async with self.coordinator.command_lock:
             await self._async_execute_optimistic_locked(
                 partial(self.device.async_set_power, False),
-                optimistic=_OptimisticClimateState(
-                    power=False,
-                    fan_speed=self._optimistic_fan_for_power(False),
-                ),
+                optimistic=self._power_off_optimistic(),
             )
 
     @override
@@ -514,8 +577,7 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
             if requested_mode is not None:
                 if requested_mode is HVACMode.OFF:
                     calls.append(partial(self.device.async_set_power, False))
-                    optimistic.power = False
-                    optimistic.fan_speed = self._optimistic_fan_for_power(False)
+                    optimistic = self._power_off_optimistic()
                 else:
                     device_mode: IkaroMode | SkudoMode
                     if isinstance(self.device, IkaroHW):
@@ -564,9 +626,7 @@ class IdealclimaClimateEntity(IdealclimaEntity, ClimateEntity):
             if turn_on:
                 if temperature is None:
                     self._validate_ikaro_target_temp(mode)
-                calls.append(partial(self.device.async_set_power, True))
-                optimistic.power = True
-                optimistic.fan_speed = self._optimistic_fan_for_power(True)
+                self._append_power_on_calls(calls, optimistic)
 
             if calls:
                 await self._async_execute_optimistic_locked(
